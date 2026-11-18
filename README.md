@@ -1,5 +1,9 @@
 # Windows Sound Notifier
 
+## Version 0.5.5 – dubblettfilter
+
+Vissa avsändare postar samma avisering två gånger inom en sekund, till exempel en webbapp som är öppen i två Chrome-flikar. En ny avisering från samma app med exakt samma rubrik och text som en avisering skapad inom 10 sekunder ignoreras nu: inget ljud och inget kvittenskort. Diagnostikloggen visar raden "DUBBLETT ignorerad" med app-ID och Windows-ID. Aviseringar utan läsbar text filtreras aldrig. 39 automatiska tester passerade; bygge, signering och installation av 0.5.5.0 lyckades. Filtret är ännu inte manuellt verifierat med en verklig dubbelavisering.
+
 ## Version 0.5.4 – aviseringens text på kvittenskorten
 
 Kvittenskorten visar nu aviseringens egen rubrik (t.ex. avsändare) i fetstil och meddelandetexten under, upp till 700 tecken; längre text visas i sin helhet som verktygstips. Överst står program och ankomsttid. Statusraden visar nedräkning till nästa ljudpåminnelse, eller att påminnelserna har slutat. Fönsterrubriken lyder "N aviseringar att kvittera". Texten sparas i inställningsfilen endast så länge kortet väntar på kvittens och skrivs aldrig till loggen. Kort skapade före 0.5.4 saknar text. 33 automatiska tester passerade; bygge, signering och installation av 0.5.4.0 lyckades. Visning med verklig avisering är ännu inte manuellt verifierad.
