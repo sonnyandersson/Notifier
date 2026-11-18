@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+ IgnorableNamespaces="uap uap3 rescap desktop">
+ <Identity Name="WindowsSoundNotifier.Local" Publisher="CN=WindowsSoundNotifier.Local" Version="0.5.5.0" ProcessorArchitecture="x64" />
+ <Properties><DisplayName>Windows Sound Notifier</DisplayName><PublisherDisplayName>Local development</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+ <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+ <Resources><Resource Language="sv-se" /></Resources>
+ <Applications>
+  <Application Id="App" Executable="WindowsSoundNotifier.ListenerTest.exe" EntryPoint="Windows.FullTrustApplication">
+   <uap:VisualElements DisplayName="Windows Sound Notifier" Description="Lokala notifieringsljud på valbar högtalare" BackgroundColor="transparent" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" />
+   <Extensions><desktop:Extension Category="windows.startupTask" Executable="WindowsSoundNotifier.ListenerTest.exe" EntryPoint="Windows.FullTrustApplication"><desktop:StartupTask TaskId="NotifierStartup" Enabled="false" DisplayName="Windows Sound Notifier" /></desktop:Extension></Extensions>
+  </Application>
+ </Applications>
+ <Capabilities><uap3:Capability Name="userNotificationListener" /><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>

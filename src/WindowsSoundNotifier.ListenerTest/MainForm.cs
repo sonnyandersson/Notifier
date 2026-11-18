@@ -1,0 +1,412 @@
+using System.ComponentModel;
+using Windows.ApplicationModel;
+using Windows.UI.Notifications;
+using Windows.UI.Notifications.Management;
+using WindowsSoundNotifier.Core;
+
+namespace WindowsSoundNotifier.ListenerTest;
+
+internal sealed class MainForm : Form
+{
+    readonly SettingsStore store;
+    readonly Settings settings;
+    readonly NoticeTracker tracker = new();
+    readonly DuplicateFilter duplicates = new(TimeSpan.FromSeconds(10));
+    readonly TextBox log = new() { Multiline=true, ReadOnly=true, Dock=DockStyle.Fill, ScrollBars=ScrollBars.Both, WordWrap=false };
+    readonly Label status = new() { AutoSize=true, Text="Startar…" };
+    readonly Label deviceStatus = new() { AutoSize=true };
+    readonly ComboBox devices = new() { Width=600, DropDownStyle=ComboBoxStyle.DropDownList };
+    readonly ComboBox sound = new() { Width=500, DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Label",ValueMember="Value" };
+    readonly DataGridViewComboBoxColumn ruleSounds = new() { DataPropertyName="Sound",HeaderText="Ljudsignal",FillWeight=110,DisplayMember="Label",ValueMember="Value",DisplayStyle=DataGridViewComboBoxDisplayStyle.DropDownButton };
+    readonly NumericUpDown volume = new() { Minimum=0, Maximum=100, Width=80 };
+    readonly CheckBox enabled = new() { Text="Notifieraren aktiv", AutoSize=true };
+    readonly CheckBox unknown = new() { Text="Aktivera nya avsändare automatiskt", AutoSize=true };
+    readonly CheckBox startup = new() { Text="Starta med Windows", AutoSize=true };
+    readonly DataGridView grid = new() { Dock=DockStyle.Fill, AutoGenerateColumns=false, AllowUserToAddRows=false, AllowUserToDeleteRows=false, AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill };
+    readonly BindingList<Rule> rows;
+    readonly NotifyIcon tray;
+    readonly ToolStripMenuItem pause;
+    readonly ToolStripMenuItem pendingMenu;
+    readonly AcknowledgementForm acknowledgements;
+    readonly System.Windows.Forms.Timer reminderTimer = new() { Interval=1000 };
+    readonly System.Windows.Forms.Timer cardTimer = new() { Interval=1000 };
+    readonly System.Windows.Forms.Timer timer = new() { Interval=2000 };
+    readonly System.Windows.Forms.Timer deviceTimer = new() { Interval=10000 };
+    UserNotificationListener? listener;
+    HashSet<string> current = [];
+    bool initializing=true, busy, subscribed, exiting, playing, startupBusy;
+    string lastAccess="", lastDevice="";
+    DateTimeOffset lastSound = DateTimeOffset.MinValue;
+    CancellationTokenSource? soundCancellation;
+    string? soundingNotice;
+    readonly Label activityBadge=new(){AutoSize=true,Padding=new(14,7,14,7),Font=new Font("Segoe UI",10,FontStyle.Bold)};
+    readonly Icon appIcon=AppIcon.Create();
+
+    public MainForm(bool background)
+    {
+        store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsSoundNotifier","settings.json"));
+        settings = store.Load();
+        acknowledgements=new AcknowledgementForm(Acknowledge);
+        acknowledgements.SetPlacement(settings.AcknowledgementCorner,settings.AcknowledgementScreen);
+        rows = new(settings.Rules);
+        Text="Windows Sound Notifier"; Font=new Font("Segoe UI",10);BackColor=Appearance.Canvas;
+        ClientSize=new(1180,820); MinimumSize=new(960,620);
+        Icon=appIcon;
+        var tabs = new TabControl { Dock=DockStyle.Fill };
+        var general = new TabPage("Allmänt"); var rules = new TabPage("Program och regler"); var diagnostic = new TabPage("Diagnostik");
+        tabs.TabPages.AddRange([general,rules,diagnostic]); Controls.Add(tabs);
+        var flow = new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown, WrapContents=false, AutoScroll=true, Padding=new(15) };
+        general.Controls.Add(flow);
+        flow.Controls.Add(enabled); flow.Controls.Add(startup); flow.Controls.Add(new Label { Text="Ljudutgång (ingen reservutgång används)", AutoSize=true }); flow.Controls.Add(devices); flow.Controls.Add(deviceStatus);
+        flow.Controls.Add(Button("Uppdatera enheter",RefreshDevices));
+        flow.Controls.Add(new Label { Text="Standardvolym (%)",AutoSize=true }); flow.Controls.Add(volume);
+        flow.Controls.Add(new Label { Text="Standardljud (WAV begränsas till 10 sekunder)",AutoSize=true }); flow.Controls.Add(sound);
+        flow.Controls.Add(Button("Välj annan WAV…",ChooseSound));
+        flow.Controls.Add(Button("Använd inbyggt pling",()=>sound.SelectedValue=""));
+        flow.Controls.Add(Button("Testa standardljudet",async ()=>await Play(settings.Sound,settings.Volume,true)));
+        flow.Controls.Add(unknown);
+        flow.Controls.Add(new Label { Text="Placering av kvittensaviseringar (alltid överst)",AutoSize=true });
+        var corners=new ComboBox { Width=300,DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Label",ValueMember="Value" };
+        corners.DataSource=new[]{new SoundChoice("BottomLeft","Nedre vänstra hörnet"),new SoundChoice("BottomRight","Nedre högra hörnet"),new SoundChoice("TopLeft","Övre vänstra hörnet"),new SoundChoice("TopRight","Övre högra hörnet")};
+        corners.SelectedValue=settings.AcknowledgementCorner;flow.Controls.Add(corners);
+        var screens=new ComboBox { Width=400,DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Label",ValueMember="Value" };
+        var screenChoices=new List<SoundChoice>{new("","Primärskärm (automatiskt)")};
+        screenChoices.AddRange(Screen.AllScreens.Select((s,i)=>new SoundChoice(s.DeviceName,$"Skärm {i+1}: {s.DeviceName}")));
+        if(settings.AcknowledgementScreen.Length>0 && !screenChoices.Any(s=>s.Value==settings.AcknowledgementScreen))screenChoices.Add(new(settings.AcknowledgementScreen,"Tidigare skärm (frånkopplad; primärskärm används)"));
+        screens.DataSource=screenChoices;screens.SelectedValue=settings.AcknowledgementScreen;flow.Controls.Add(screens);
+        corners.SelectedIndexChanged+=(_,_)=>{if(corners.SelectedValue is string value){settings.AcknowledgementCorner=value;acknowledgements.SetPlacement(value,settings.AcknowledgementScreen);Save();}};
+        screens.SelectedIndexChanged+=(_,_)=>{if(screens.SelectedValue is string value){settings.AcknowledgementScreen=value;acknowledgements.SetPlacement(settings.AcknowledgementCorner,value);Save();}};
+        flow.Controls.Add(new Label { Text="Stör ej avläses inte i denna version. Pausa egna ljud med ett klick i systemfältet.",AutoSize=true });
+        var diagFlow = new FlowLayoutPanel { Dock=DockStyle.Top, Height=95, AutoSize=false };
+        diagnostic.Controls.Add(log); diagnostic.Controls.Add(diagFlow); diagFlow.Controls.Add(status);
+        diagFlow.Controls.Add(Button("Begär Windows-behörighet",async ()=>await StartListener(true)));
+        diagFlow.Controls.Add(Button("Skicka lokal testavisering",SendTest));
+        var explanation = new Label { Text="Loggen visar endast avsändare, ID och teknisk status. Aviseringstext sparas bara för kort som väntar på kvittens och raderas vid kvittens.",AutoSize=true }; diagFlow.Controls.Add(explanation);
+        grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName="Enabled",HeaderText="Aktiv",FillWeight=25 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName="Name",HeaderText="Program",ReadOnly=true,FillWeight=70 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName="AppId",HeaderText="App-ID",ReadOnly=true,FillWeight=130 });
+        RefreshSoundChoices();
+        grid.Columns.Add(ruleSounds);
+        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName="Volume",HeaderText="Volym %",FillWeight=30 });
+        grid.Columns.Add(new DataGridViewButtonColumn { Text="Välj WAV",UseColumnTextForButtonValue=true,FillWeight=30 });
+        grid.Columns.Add(new DataGridViewButtonColumn { Text="Testa",UseColumnTextForButtonValue=true,FillWeight=25 });
+        grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName="RequireAcknowledgement",HeaderText="Kvittens + påminnelse",FillWeight=55,ToolTipText="Behåller varje ny avisering tills du kvitterar den. Ljud var tredje minut i högst 30 minuter. Kräver även Aktiv." });
+        grid.DataSource=rows; rules.Controls.Add(grid);
+        grid.CellMouseClick += (_,e)=>
+        {
+            if(e.Button!=MouseButtons.Left || e.RowIndex<0 || e.ColumnIndex<0 || grid.Columns[e.ColumnIndex]!=ruleSounds)return;
+            var cell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
+            grid.CurrentCell=cell;
+            if(!grid.BeginEdit(true))return;
+            // Open after the grid has finished handling this click, otherwise its
+            // native mouse handling can close the editor's freshly opened list.
+            BeginInvoke(()=>
+            {
+                if(!IsDisposed && grid.CurrentCell==cell && grid.EditingControl is DataGridViewComboBoxEditingControl combo && !combo.DroppedDown)
+                    combo.DroppedDown=true;
+            });
+        };
+        grid.CurrentCellDirtyStateChanged += (_,_)=> { if(grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+        grid.CellValueChanged += (_,_)=>Save();
+        grid.CellEndEdit += (_,_)=> { settings.Validate(); Save(); grid.Refresh(); };
+        grid.DataError += (_,e)=> { e.ThrowException=false; Write("Ogiltigt regelvärde. Volym ska vara ett heltal 0–100."); };
+        grid.CellContentClick += async (_,e)=>
+        {
+            if(e.RowIndex<0) return;
+            var r=rows[e.RowIndex];
+            if(e.ColumnIndex==5)
+            {
+                using var dialog = new OpenFileDialog { Filter="WAV|*.wav",CheckFileExists=true,InitialDirectory=SoundCatalog.Folder };
+                if(dialog.ShowDialog(this)==DialogResult.OK) { r.Sound=dialog.FileName; RefreshSoundChoices(); grid.Refresh(); Save(); }
+            }
+            if(e.ColumnIndex==6) await Play(r.Sound.Length==0?settings.Sound:r.Sound,r.Volume,true);
+        };
+        var menu=new ContextMenuStrip();
+        menu.Items.Add("Inställningar",null,(_,_)=>ShowSettings());
+        pendingMenu=new ToolStripMenuItem("Aviseringar att kvittera",null,(_,_)=>acknowledgements.Render(settings.Pending,true));menu.Items.Add(pendingMenu);
+        pause=new ToolStripMenuItem("Pausa ljud",null,(_,_)=>Toggle()); menu.Items.Add(pause);
+        menu.Items.Add("Avsluta",null,(_,_)=>{exiting=true; Close();});
+        tray=new NotifyIcon { Icon=appIcon,Text="Windows Sound Notifier",Visible=true,ContextMenuStrip=menu };
+        tray.MouseClick += (_,e)=> { if(e.Button==MouseButtons.Left) ShowSettings(); };
+        enabled.Checked=settings.Enabled; unknown.Checked=settings.UnknownEnabled; volume.Value=settings.Volume; sound.SelectedValue=settings.Sound;
+        enabled.CheckedChanged += (_,_)=> {settings.Enabled=enabled.Checked; if(!settings.Enabled)soundCancellation?.Cancel(); UpdateTray(); Save();};
+        unknown.CheckedChanged += (_,_)=> {settings.UnknownEnabled=unknown.Checked; Save();};
+        volume.ValueChanged += (_,_)=> {settings.Volume=(int)volume.Value; Save();};
+        sound.SelectedIndexChanged += (_,_)=> {if(!initializing && sound.SelectedItem is SoundChoice choice){settings.Sound=choice.Value;Save();}};
+        devices.SelectedIndexChanged += (_,_)=> { if(!initializing && devices.SelectedItem is Endpoint d) { settings.DeviceId=d.Id; Save(); CheckDevice(); } };
+        startup.CheckedChanged += async (_,_)=>await ChangeStartup();
+        timer.Tick += async (_,_)=>await Sync(); deviceTimer.Tick += (_,_)=>CheckDevice();
+        reminderTimer.Tick+=async (_,_)=>await Remind();
+        cardTimer.Tick+=(_,_)=>acknowledgements.RefreshStatus();
+        Shown += async (_,_)=>
+        {
+            RefreshDevices(); initializing=false; UpdateTray();
+            if(store.Warning!=null) Write(store.Warning);
+            try { Write("Paket: "+Package.Current.Id.FullName); } catch(Exception ex) {Write(ex.Message);}
+            await RefreshStartup(); await StartListener(false); deviceTimer.Start();
+            UpdatePending(true);reminderTimer.Start();cardTimer.Start();
+            if(background) HideToTray();
+        };
+        Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized)HideToTray();};
+        FormClosing += (_,e)=> {if(!exiting) {e.Cancel=true;HideToTray();}};
+        FormClosed += (_,_)=> {reminderTimer.Stop();cardTimer.Stop();reminderTimer.Dispose();cardTimer.Dispose();acknowledgements.Shutdown();timer.Stop();deviceTimer.Stop();timer.Dispose();deviceTimer.Dispose();tray.Visible=false;tray.Dispose();if(subscribed && listener!=null)listener.NotificationChanged-=Changed;};
+        ApplyAppearance(tabs,general,flow,rules,diagnostic);
+    }
+    void ApplyAppearance(TabControl tabs,TabPage general,FlowLayoutPanel flow,TabPage rules,TabPage diagnostic)
+    {
+        var original=flow.Controls.Cast<Control>().ToArray();
+        flow.Controls.Clear();general.Controls.Remove(flow);flow.Dispose();
+        var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Padding=new(22),BackColor=Appearance.Canvas};general.Controls.Add(scroll);
+        var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,RowCount=1,BackColor=Appearance.Canvas};
+        layout.ColumnStyles.Add(new(SizeType.Percent,58));layout.ColumnStyles.Add(new(SizeType.Percent,42));scroll.Controls.Add(layout);
+        original[2].Text="Högtalare";original[6].Text="Volym (%)";original[8].Text="Ljudsignal";
+        original[4].Visible=false;
+        original[11].Dispose();
+        var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=Padding.Empty};
+        original[10].Text="Egen WAV…";original[12].Text="▶  Testa ljud";actions.Controls.Add(original[10]);actions.Controls.Add(original[12]);
+        var audio=Appearance.Card("Ljud && högtalare","Aviseringar i högtalaren. Övrigt ljud i headsetet.",new[]{original[2],original[3],original[5],original[6],original[7],original[8],original[9],actions});
+        var behavior=Appearance.Card("Din notifierare","Inställningarna sparas automatiskt.",new[]{original[0],original[1],original[13]});
+        var placement=Appearance.Card("Kvittensaviseringar","Visas överst, tills du kvitterar.",original.Skip(15).Take(2));
+        original[14].Dispose();
+        var right=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1};
+        right.ColumnStyles.Add(new(SizeType.Percent,100));right.Controls.Add(behavior,0,0);right.Controls.Add(placement,0,1);
+        var note=original[17];note.Margin=new(4,5,16,15);right.Controls.Add(note,0,2);
+        layout.Controls.Add(audio,0,0);layout.Controls.Add(right,1,0);
+        void ResizeCards()
+        {
+            var leftWidth=Math.Max(350,(int)(scroll.ClientSize.Width*.58)-65);
+            var rightWidth=Math.Max(280,(int)(scroll.ClientSize.Width*.42)-65);
+            foreach(var c in audio.Controls.Cast<Control>()){c.MaximumSize=new(leftWidth,0);if(c is ComboBox)c.Width=leftWidth;}
+            deviceStatus.MaximumSize=new(leftWidth,0);
+            foreach(var card in new[]{behavior,placement})foreach(var c in card.Controls.Cast<Control>()){c.MaximumSize=new(rightWidth,0);if(c is ComboBox)c.Width=rightWidth;}
+            note.MaximumSize=new(rightWidth,0);
+            foreach(var card in new[]{audio,behavior,placement})
+            {
+                var width=card==audio?leftWidth:rightWidth;
+                card.RowCount=card.Controls.Count;
+                for(var i=0;i<card.Controls.Count;i++)
+                {
+                    var c=card.Controls[i];
+                    c.MinimumSize=Size.Empty;c.MaximumSize=Size.Empty;
+                    var height=c is Label?TextRenderer.MeasureText(c.Text,c.Font,new Size(width,10000),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height:c is FlowLayoutPanel?42:c is CheckBox?34:c is System.Windows.Forms.Button?38:30;
+                    var minWidth=c is NumericUpDown?110:0;
+                    c.MinimumSize=new(minWidth,height);c.MaximumSize=new(width,height);c.Height=height;
+                    if(c is NumericUpDown){c.AutoSize=false;c.Width=110;c.Anchor=AnchorStyles.Left;}
+                    if(c is System.Windows.Forms.Button button){button.AutoSize=false;button.Padding=new(8,0,8,0);button.Width=Math.Min(width,Math.Max(150,TextRenderer.MeasureText(button.Text,button.Font).Width+32));}
+                    if(i>=card.RowStyles.Count)card.RowStyles.Add(new());
+                    card.RowStyles[i].SizeType=SizeType.Absolute;card.RowStyles[i].Height=height+c.Margin.Vertical;
+                }
+            }
+        }
+        scroll.SizeChanged+=(_,_)=>ResizeCards();
+        tabs.Padding=new(24,12);tabs.Font=new Font("Segoe UI",10);tabs.DrawMode=TabDrawMode.OwnerDrawFixed;
+        tabs.DrawItem+=(_,e)=>{var selected=e.Index==tabs.SelectedIndex;using var brush=new SolidBrush(selected?Color.White:Appearance.Canvas);e.Graphics.FillRectangle(brush,e.Bounds);TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,e.Bounds,selected?Appearance.Accent:Appearance.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);if(selected){using var pen=new Pen(Appearance.Accent,3);e.Graphics.DrawLine(pen,e.Bounds.Left+12,e.Bounds.Bottom-2,e.Bounds.Right-12,e.Bounds.Bottom-2);}};
+        foreach(TabPage page in tabs.TabPages){page.BackColor=Appearance.Canvas;page.Padding=new(10);}
+        rules.Padding=new(22);diagnostic.Padding=new(22);
+        Appearance.Style(this);
+        Appearance.Primary((System.Windows.Forms.Button)original[12]);
+        var heading=new Panel{Dock=DockStyle.Top,Height=88,BackColor=Color.White,Padding=new(28,16,28,12)};
+        heading.Controls.Add(new Label{Text="Sound Notifier",Font=new Font("Segoe UI",22,FontStyle.Bold),ForeColor=Appearance.Ink,AutoSize=true,Location=new(28,15)});
+        activityBadge.Anchor=AnchorStyles.Right|AnchorStyles.Top;heading.Controls.Add(activityBadge);
+        heading.Resize+=(_,_)=>activityBadge.Location=new(heading.ClientSize.Width-activityBadge.Width-28,33);
+        activityBadge.SizeChanged+=(_,_)=>activityBadge.Location=new(heading.ClientSize.Width-activityBadge.Width-28,33);
+        Controls.Add(heading);
+        var footer=new Label{Text="LOKALT PÅ DIN DATOR     •     Inställningarna sparas automatiskt",Dock=DockStyle.Bottom,Height=36,TextAlign=ContentAlignment.MiddleLeft,Padding=new(28,0,0,0),ForeColor=Appearance.Muted,Font=new Font("Segoe UI",9)};Controls.Add(footer);
+        grid.BackgroundColor=Color.White;grid.BorderStyle=BorderStyle.None;grid.RowHeadersVisible=false;grid.EnableHeadersVisualStyles=false;
+        grid.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.FromArgb(226,232,240),ForeColor=Appearance.Ink,Font=new Font("Segoe UI",9,FontStyle.Bold),Padding=new(8)};
+        grid.ColumnHeadersHeight=54;grid.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+        grid.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.White,ForeColor=Appearance.Ink,SelectionBackColor=Color.FromArgb(219,234,254),SelectionForeColor=Appearance.Ink,Padding=new(6),Font=new Font("Segoe UI",10)};
+        grid.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(248,250,252);grid.RowTemplate.Height=48;grid.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;grid.GridColor=Color.FromArgb(226,232,240);
+        grid.Columns[2].Visible=false;grid.Columns[1].FillWeight=95;grid.Columns[3].FillWeight=140;
+        log.BackColor=Color.FromArgb(15,23,42);log.ForeColor=Color.FromArgb(203,213,225);log.Font=new Font("Consolas",9);log.BorderStyle=BorderStyle.None;
+        ResizeCards();
+    }
+    static Button Button(string text,Action action) { var b=new Button { Text=text,AutoSize=true }; b.Click+=(_,_)=>action(); return b; }
+    void HideToTray(){Hide();ShowInTaskbar=false;}
+    void ShowSettings() { ShowInTaskbar=true;WindowState=FormWindowState.Normal;Show();Activate(); }
+    void Toggle() { enabled.Checked=!enabled.Checked; }
+    void UpdateTray() {pause.Text=settings.Enabled?"Pausa ljud":"Aktivera ljud";tray.Text=settings.Enabled?"Windows Sound Notifier – aktiv":"Windows Sound Notifier – pausad";activityBadge.Text=settings.Enabled?"●  AKTIV":"●  PAUSAD";activityBadge.ForeColor=settings.Enabled?Color.FromArgb(21,128,61):Color.FromArgb(180,83,9);activityBadge.BackColor=settings.Enabled?Color.FromArgb(220,252,231):Color.FromArgb(254,243,199);}
+    void Write(string message)
+    {
+        if(IsDisposed) return;
+        if(log.Lines.Length>500)log.Clear();
+        log.AppendText($"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+    }
+    void Save() { if(initializing)return;try {store.Save(settings);}catch(Exception ex){Write("Kunde inte spara: "+ex.Message);} }
+    void RefreshSoundChoices()
+    {
+        var previous=initializing;initializing=true;
+        try
+        {
+            var configured=settings.Rules.Select(r=>r.Sound).Append(settings.Sound).ToArray();
+            sound.DataSource=SoundCatalog.Choices("Inbyggt pling",configured);sound.SelectedValue=settings.Sound;
+            ruleSounds.DataSource=SoundCatalog.Choices("Använd standardljud",configured);
+        }
+        finally{initializing=previous;}
+    }
+    void ChooseSound()
+    {
+        using var d=new OpenFileDialog{Filter="WAV|*.wav",CheckFileExists=true,InitialDirectory=SoundCatalog.Folder};
+        if(d.ShowDialog(this)==DialogResult.OK){settings.Sound=d.FileName;RefreshSoundChoices();Save();}
+    }
+    void RefreshDevices()
+    {
+        var previous=initializing; initializing=true;
+        try {devices.Items.Clear();foreach(var d in AudioService.Devices()){devices.Items.Add(d);if(d.Id==settings.DeviceId)devices.SelectedItem=d;}CheckDevice();}
+        catch(Exception ex){Write("Ljudenhetsfel: "+ex.Message);}
+        finally{initializing=previous;}
+    }
+    void CheckDevice()
+    {
+        try
+        {
+            var d=AudioService.Devices().FirstOrDefault(d=>d.Id==settings.DeviceId);
+            var message=d==null?"Vald ljudutgång saknas. Ingen reservuppspelning.":$"Vald: {d.Name} [{d.Id}]";
+            deviceStatus.Text=message;
+            if(message!=lastDevice){Write(message);lastDevice=message;}
+        }
+        catch(Exception ex){deviceStatus.Text="Kunde inte läsa ljudutgång: "+ex.Message;}
+    }
+    async Task Play(string file,int level,bool test=false,string? noticeKey=null,DateTimeOffset? deadline=null)
+    {
+        if(playing){Write("Ljud sammanslaget: uppspelning pågår redan.");return;}
+        if(!test && DateTimeOffset.UtcNow-lastSound<TimeSpan.FromMilliseconds(700)){Write("Ljud sammanslaget: tät notifieringssekvens.");return;}
+        playing=true;
+        using var cancellation=new CancellationTokenSource();
+        soundCancellation=cancellation;soundingNotice=noticeKey;
+        if(deadline.HasValue)cancellation.CancelAfter(deadline.Value>DateTimeOffset.UtcNow?deadline.Value-DateTimeOffset.UtcNow:TimeSpan.Zero);
+        try{await AudioService.Play(settings.DeviceId,file,level,cancellation.Token,active=>acknowledgements.SetPlaying(noticeKey,active));lastSound=DateTimeOffset.UtcNow;Write($"Ljud {(cancellation.IsCancellationRequested?"stoppat":"spelat")} på {settings.DeviceId}; volym={level}%.");}
+        catch(Exception ex){Write("Ljudfel (ingen reservutgång): "+ex.Message);CheckDevice();}
+        finally{acknowledgements.SetPlaying(noticeKey,false);soundCancellation=null;soundingNotice=null;playing=false;}
+    }
+    async Task StartListener(bool request)
+    {
+        try
+        {
+            listener??=UserNotificationListener.Current;
+            var access=listener.GetAccessStatus();
+            if(request && access!=UserNotificationListenerAccessStatus.Allowed)access=await listener.RequestAccessAsync();
+            status.Text="Notifieringsbehörighet: "+access;
+            Write(status.Text);
+            if(access==UserNotificationListenerAccessStatus.Allowed && !subscribed)
+            {
+                try{listener.NotificationChanged+=Changed;subscribed=true;Write("NotificationChanged registrerad.");}
+                catch(Exception ex){Write("Händelselyssnare misslyckades: "+ex.Message+". Avläsning varannan sekund används.");}
+            }
+            await Sync();timer.Start();
+        }
+        catch(Exception ex){Write($"Lyssnarstartfel: 0x{ex.HResult:X8} {ex.Message}");}
+    }
+    void Changed(UserNotificationListener sender,UserNotificationChangedEventArgs args)
+    {
+        if(exiting || IsDisposed || !IsHandleCreated)return;
+        try{BeginInvoke(async()=>{if(exiting)return;Write($"Händelse: {args.ChangeKind}; ID={args.UserNotificationId}");await Sync();});}catch(InvalidOperationException){}
+    }
+    async Task Sync()
+    {
+        if(busy || listener==null || exiting)return;busy=true;
+        try
+        {
+            var access=listener.GetAccessStatus();status.Text="Notifieringsbehörighet: "+access;
+            if(access!=UserNotificationListenerAccessStatus.Allowed)
+            {
+                tracker.Reset();duplicates.Reset();current.Clear();
+                if(lastAccess!=access.ToString())Write(status.Text+". Tillåt appen i Windows → Sekretess och säkerhet → Aviseringar.");
+                lastAccess=access.ToString();return;
+            }
+            lastAccess=access.ToString();var all=new List<Notice>();
+            foreach(var n in await listener.GetNotificationsAsync(NotificationKinds.Toast))
+            {
+                try{var (title,body)=ReadText(n);all.Add(new(n.AppInfo.AppUserModelId,n.AppInfo.DisplayInfo.DisplayName,n.Id,n.CreationTime,title,body));}
+                catch(Exception ex){Write($"Metadatafel ID={n.Id}: {ex.Message}");}
+            }
+            if(exiting)return;
+            var count=settings.Rules.Count;
+            foreach(var n in all)settings.Discover(n);
+            if(count!=settings.Rules.Count){rows.ResetBindings();Save();}
+            var next=all.Select(n=>n.Key).ToHashSet();var removed=current.Except(next).Count();
+            if(removed>0)Write($"Borttagna: {removed}");current=next;
+            foreach(var n in tracker.Observe(all).OrderBy(n=>n.Created))
+            {
+                var r=settings.Discover(n);
+                if(duplicates.IsDuplicate(n)){Write($"DUBBLETT ignorerad: {n.Name}; app-ID={n.AppId}; ID={n.Id}; skapad={n.Created:O} (samma text inom 10 s)");continue;}
+                Write($"NY: {n.Name}; app-ID={n.AppId}; ID={n.Id}; skapad={n.Created:O}; regel={(r.Enabled?"aktiv":"av")}");
+                if(r.Enabled && r.RequireAcknowledgement && Reminders.Add(settings,n,DateTimeOffset.UtcNow)){Save();UpdatePending(true);}
+                if(settings.Enabled && r.Enabled) _=Play(r.Sound.Length==0?settings.Sound:r.Sound,r.Volume,false,r.RequireAcknowledgement?n.Key:null);
+                else Write(settings.Enabled?"Inget ljud: regeln är av.":"Inget ljud: notifieraren är pausad.");
+            }
+        }
+        catch(Exception ex){Write($"Notifieringsfel: 0x{ex.HResult:X8} {ex.Message}");}
+        finally{busy=false;}
+    }
+    // First text element is the toast headline, the rest is the message body. Never logged.
+    static (string Title,string Body) ReadText(UserNotification n)
+    {
+        try
+        {
+            var binding=n.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
+            if(binding==null)return ("","");
+            var lines=binding.GetTextElements().Select(t=>(t.Text??"").Trim()).Where(t=>t.Length>0).ToList();
+            if(lines.Count==0)return ("","");
+            static string Cap(string text,int max)=>text.Length<=max?text:text[..max].TrimEnd()+"…";
+            return (Cap(lines[0],200),Cap(string.Join(Environment.NewLine,lines.Skip(1)),2000));
+        }
+        catch{return ("","");}
+    }
+    void SendTest()
+    {
+        try
+        {
+            var xml=new Windows.Data.Xml.Dom.XmlDocument();
+            xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Windows Sound Notifier</text><text>Lokal testavisering.</text></binding></visual><audio silent=\"true\"/></toast>");
+            ToastNotificationManager.CreateToastNotifier().Show(new ToastNotification(xml));Write("Lokal testavisering skickad utan ursprungsljud.");
+        }
+        catch(Exception ex){Write("Testavsändarfel: "+ex.Message);}
+    }
+    void UpdatePending(bool show)
+    {
+        pendingMenu.Text=$"Aviseringar att kvittera ({settings.Pending.Count})";
+        acknowledgements.Render(settings.Pending,show);
+    }
+    void Acknowledge(string key)
+    {
+        if(!Reminders.Acknowledge(settings,key))return;
+        if(soundingNotice==key)soundCancellation?.Cancel();
+        Save();UpdatePending(false);Write("En avisering kvitterad.");
+    }
+    async Task Remind()
+    {
+        var due=Reminders.TakeDue(settings,DateTimeOffset.UtcNow);
+        if(due.Count==0)return;
+        Save();
+        foreach(var pending in due)
+        {
+            var rule=settings.Rules.FirstOrDefault(r=>r.AppId==pending.AppId);
+            if(!settings.Enabled || rule is not { Enabled:true,RequireAcknowledgement:true })continue;
+            Write($"Påminnelse: {pending.Name}; ID={pending.NotificationId}; intervall={pending.LastReminderSlot}");
+            // Play already coalesces simultaneous alerts; each pending item remains independently acknowledgeable.
+            _=Play(rule.Sound.Length==0?settings.Sound:rule.Sound,rule.Volume,false,pending.Key,pending.Received.AddMinutes(30));
+        }
+        await Task.CompletedTask;
+    }
+    async Task RefreshStartup()
+    {
+        startupBusy=true;
+        try{var task=await StartupTask.GetAsync("NotifierStartup");startup.Checked=task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;Write("Autostart: "+task.State);}
+        catch(Exception ex){Write("Autostartstatus: "+ex.Message);}
+        finally{startupBusy=false;}
+    }
+    async Task ChangeStartup()
+    {
+        if(initializing || startupBusy)return;startupBusy=true;
+        try
+        {
+            var task=await StartupTask.GetAsync("NotifierStartup");
+            if(startup.Checked){var result=await task.RequestEnableAsync();Write("Autostart: "+result);startup.Checked=result is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;}
+            else{task.Disable();Write("Autostart avstängd.");}
+        }
+        catch(Exception ex){Write("Autostartfel: "+ex.Message);}
+        finally{startupBusy=false;}
+    }
+}
+

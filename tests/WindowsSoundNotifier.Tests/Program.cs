@@ -1,0 +1,64 @@
+using WindowsSoundNotifier.Core;
+var passed=0;
+void Check(bool condition,string name){if(!condition)throw new Exception("FAIL: "+name);Console.WriteLine("PASS: "+name);passed++;}
+var time=DateTimeOffset.UtcNow;
+var old=new Notice("slack.id","Slack",1,time);
+var fresh=new Notice("slack.id","Slack",2,time.AddSeconds(1));
+var tracker=new NoticeTracker();
+Check(tracker.Observe([old]).Count==0,"Old notices establish baseline");
+Check(tracker.Observe([old,fresh]).SequenceEqual([fresh]),"New notice delivered once");
+Check(tracker.Observe([fresh,old]).Count==0,"Reordered synchronization does not replay");
+tracker.Observe([]);
+Check(tracker.Observe([fresh]).Count==0,"Removal/reappearance does not replay");
+Check(tracker.Observe([fresh with {Created=time.AddMinutes(1)}]).Count==1,"Reused ID with new creation time is distinct");
+tracker.Reset();Check(tracker.Observe([fresh]).Count==0,"Reauthorization establishes new silent baseline");
+var settings=new Settings();
+Check(!settings.Discover(old).Enabled,"Unknown apps disabled by default");
+settings.Rules[0].Enabled=true;
+Check(settings.Discover(old with{Name="Renamed Slack"}).Enabled && settings.Rules.Count==1,"Stable ID preserves rule across rename");
+settings.UnknownEnabled=true;
+Check(settings.Discover(new("teams.id","Teams",3,time)).Enabled,"Unknown default applied to new sources");
+var directory=Path.Combine(Path.GetTempPath(),"WindowsSoundNotifier.Tests-"+Guid.NewGuid());Directory.CreateDirectory(directory);
+var reminders=new Settings();
+Check(Reminders.Add(reminders,old,time) && Reminders.Add(reminders,fresh,time.AddMinutes(1)),"Multiple acknowledgements tracked independently");
+Check(!Reminders.Add(reminders,old,time),"Duplicate notice does not add acknowledgement card");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(3).AddTicks(-1)).Count==0,"No reminder before three minutes");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(3)).Select(p=>p.Key).SequenceEqual([old.Key]),"First notice reminds at three minutes");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(3)).Count==0,"Reminder interval cannot replay");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(4)).Single().Key==fresh.Key,"Each notification has independent reminder timing");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(27)).Count==2,"Missed intervals coalesce without sound storm");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(30)).Count==1 && reminders.Pending.Count==2,"Thirty-minute cutoff per notice preserves cards");
+Check(Reminders.TakeDue(reminders,time.AddMinutes(31)).Count==0,"No reminders at or after thirty minutes");
+Check(Reminders.Acknowledge(reminders,old.Key) && reminders.Pending.Single().Key==fresh.Key,"Acknowledgement removes only the selected notice");
+Check(!Reminders.Acknowledge(reminders,old.Key),"Acknowledgement is idempotent");
+var texted=new Settings();var msg=new Notice("teams.id","Teams",9,time,"Anna Svensson","Kan du ringa mig?");
+Check(Reminders.Add(texted,msg,time) && texted.Pending[0].Title=="Anna Svensson" && texted.Pending[0].Body=="Kan du ringa mig?","Notification text kept on acknowledgement card");
+Check(msg.Key==(msg with{Title="",Body=""}).Key,"Notification text does not affect identity");
+var dup=new DuplicateFilter(TimeSpan.FromSeconds(10));
+var tabA=new Notice("Chrome","Google Chrome",17388,time,"BiblTasks","10:00 – 10:30");
+Check(!dup.IsDuplicate(tabA) && dup.IsDuplicate(tabA with{Id=17391,Created=time.AddMilliseconds(300)}),"Identical text from same app within window is a duplicate");
+Check(!dup.IsDuplicate(tabA with{Id=17392,Created=time.AddSeconds(1),Body="11:00 – 11:30"}),"Different text is not a duplicate");
+Check(!dup.IsDuplicate(tabA with{AppId="Edge",Id=17393,Created=time.AddSeconds(1)}),"Same text from another app is not a duplicate");
+Check(!dup.IsDuplicate(tabA with{Id=17394,Created=time.AddSeconds(11)}),"Same text after the window is a new notice");
+Check(!dup.IsDuplicate(new("x","X",1,time)) && !dup.IsDuplicate(new("x","X",2,time)),"Notices without text are never duplicates");
+dup.Reset();Check(!dup.IsDuplicate(tabA),"Reset forgets earlier notices");
+var card=texted.Pending[0];
+Check(card.NextReminder(time)==time.AddMinutes(3) && card.NextReminder(time.AddMinutes(4))==time.AddMinutes(6),"Next reminder time shown before it plays");
+Reminders.TakeDue(texted,time.AddMinutes(6));Check(card.NextReminder(time.AddMinutes(6))==time.AddMinutes(9),"Next reminder advances after a reminder");
+Check(card.NextReminder(time.AddMinutes(27))==null && card.NextReminder(time.AddMinutes(40))==null,"No next reminder once reminders end");
+try
+{
+ var path=Path.Combine(directory,"settings.json");var store=new SettingsStore(path);
+ settings.DeviceId="stable-endpoint";settings.Sound="signal.wav";store.Save(settings);
+ var loaded=store.Load();Check(loaded.DeviceId==settings.DeviceId && loaded.Rules[0].Enabled,"Settings round trip retains device and rules");
+ settings.Rules[0].RequireAcknowledgement=true;settings.Pending=reminders.Pending;store.Save(settings);
+ loaded=store.Load();Check(loaded.Rules[0].RequireAcknowledgement && loaded.Pending.Single().Key==fresh.Key && Reminders.TakeDue(loaded,time.AddHours(1)).Count==0,"Pending cards and expired sound deadline survive restart");
+ loaded.Pending.Add(new(){Key="x",AppId="y",Title=null!,Body=null!});loaded.Validate();Check(loaded.Pending[^1].Title=="" && loaded.Pending[^1].Body=="","Older cards without text load safely");
+ File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0,"Existing settings migrate with no pending cards");
+ File.WriteAllText(path,"broken json");var recovered=store.Load();Check(store.Warning!=null && !recovered.UnknownEnabled && Directory.GetFiles(directory,"*.recovered-*").Length==1,"Corrupt settings preserved and safe defaults loaded");
+ settings.Volume=500;settings.Rules[0].Volume=-10;settings.Validate();Check(settings.Volume==100 && settings.Rules[0].Volume==0,"Volume clamped safely");
+ settings.Rules.Add(settings.Rules[0]);try{settings.Validate();throw new Exception("FAIL: duplicate rules accepted");}catch(InvalidDataException){passed++;Console.WriteLine("PASS: Duplicate app IDs rejected");}
+ var blocked=Path.Combine(directory,"blocked");File.WriteAllText(blocked,"file");try{new SettingsStore(Path.Combine(blocked,"settings.json")).Save(new());throw new Exception("FAIL: I/O error swallowed");}catch(IOException){passed++;Console.WriteLine("PASS: Save errors surfaced");}
+}
+finally{Directory.Delete(directory,true);}
+Console.WriteLine($"{passed} tests passed.");

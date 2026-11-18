@@ -1,0 +1,118 @@
+using WindowsSoundNotifier.Core;
+namespace WindowsSoundNotifier.ListenerTest;
+
+internal sealed class AcknowledgementForm : Form
+{
+    readonly FlowLayoutPanel cards = new() { Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new(10) };
+    readonly Action<string> acknowledge;
+    string corner="BottomLeft", screenName="";
+    bool shutdown;
+    string? playingKey;
+    readonly Dictionary<string,(PendingNotice Notice,Control Card,Label Title,Label Badge,Label Elapsed,Label State)> views=[];
+    readonly ToolTip tips=new(){AutoPopDelay=30000};
+    const int CardWidth=420,TextWidth=CardWidth-30,BodyPreview=700;
+    public AcknowledgementForm(Action<string> acknowledge)
+    {
+        this.acknowledge=acknowledge;
+        Text="Att kvittera"; Font=new Font("Segoe UI",10);BackColor=Appearance.Canvas;cards.BackColor=Appearance.Canvas;cards.Padding=new(10);
+        ClientSize=new(CardWidth+40,220); MinimumSize=new(360,100);
+        FormBorderStyle=FormBorderStyle.FixedToolWindow;MinimizeBox=false;MaximizeBox=false;
+        TopMost=true; ShowInTaskbar=false; StartPosition=FormStartPosition.Manual;
+        ResizeEnd+=(_,_)=>ApplyPlacement();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplaySettingsChanged;
+        Controls.Add(cards);
+        FormClosing+=(_,e)=>{if(!shutdown){e.Cancel=true;Hide();}};
+    }
+    protected override bool ShowWithoutActivation => true;
+    public void SetPlaying(string? key,bool active)
+    {
+        if(active)playingKey=key;
+        else if(playingKey==key)playingKey=null;
+        RefreshStatus();
+    }
+    public void RefreshStatus()
+    {
+        if(IsDisposed)return;
+        var now=DateTimeOffset.UtcNow;
+        foreach(var (key,view) in views)
+        {
+            var active=key==playingKey;
+            view.Card.BackColor=active?Color.FromArgb(254,226,226):Color.White;
+            view.Title.ForeColor=active?Color.FromArgb(153,27,27):Appearance.Ink;
+            view.Badge.ForeColor=active?Color.FromArgb(185,28,28):Appearance.Muted;
+            view.Badge.Text=active?"●  LJUD SPELAS NU":"EJ KVITTERAD";
+            var age=now-view.Notice.Created;if(age<TimeSpan.Zero)age=TimeSpan.Zero;
+            view.Elapsed.Text=$"{(int)age.TotalHours:00}:{age.Minutes:00}:{age.Seconds:00} sedan";
+            var next=view.Notice.NextReminder(now);
+            if(next is { } at){var wait=at-now;if(wait<TimeSpan.Zero)wait=TimeSpan.Zero;view.State.Text=$"Påminner med ljud igen om {(int)wait.TotalMinutes}:{wait.Seconds:00}";}
+            else view.State.Text="Påminnelserna har slutat. Kortet ligger kvar tills du kvitterar.";
+        }
+    }
+    public void SetPlacement(string corner,string screenName)
+    {
+        this.corner=corner;this.screenName=screenName;ApplyPlacement();
+    }
+    void ApplyPlacement()
+    {
+        var screen=Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==screenName) ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        var area=screen.WorkingArea;
+        if(Width>area.Width-32 || Height>area.Height-32)
+            Size=new(Math.Min(Width,Math.Max(1,area.Width-32)),Math.Min(Height,Math.Max(1,area.Height-32)));
+        Location=new(corner.EndsWith("Right")?area.Right-Width-16:area.Left+16,corner.StartsWith("Top")?area.Top+16:area.Bottom-Height-16);
+        TopMost=true;
+    }
+    void DisplaySettingsChanged(object? sender,EventArgs e)
+    {
+        if(IsDisposed || !IsHandleCreated)return;
+        try{BeginInvoke(ApplyPlacement);}catch(InvalidOperationException){}
+    }
+    public void Render(IReadOnlyList<PendingNotice> pending,bool show)
+    {
+        SuspendLayout();
+        foreach(Control c in cards.Controls.Cast<Control>().ToArray())c.Dispose();
+        cards.Controls.Clear();
+        views.Clear();
+        tips.RemoveAll();
+        Text=pending.Count==1?"1 avisering att kvittera":$"{pending.Count} aviseringar att kvittera";
+        foreach(var p in pending.OrderBy(p=>p.Received))
+        {
+            var card=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new(CardWidth,0),MaximumSize=new(CardWidth,0),BackColor=Color.White,Padding=new(14),Margin=new(0,0,0,8) };
+            var badge=new Label{AutoSize=true,Font=new Font("Segoe UI",8,FontStyle.Bold),Margin=new(0,0,0,4)};
+            var created=p.Created.ToLocalTime();
+            var when=created.Date==DateTime.Today?created.ToString("HH:mm"):created.ToString("d MMM HH:mm",new System.Globalization.CultureInfo("sv-SE"));
+            var source=new Label{Text=$"{p.Name}  ·  kl. {when}",AutoSize=true,AutoEllipsis=true,Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,MaximumSize=new(TextWidth,0),Margin=new(0,0,0,2),UseMnemonic=false};
+            var hasTitle=p.Title.Length>0;
+            var title=new Label { Text=hasTitle?p.Title:p.Name,AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),ForeColor=Appearance.Ink,MaximumSize=new(TextWidth,0),Margin=new(0,0,0,4),UseMnemonic=false };
+            card.Controls.Add(badge);card.Controls.Add(source);card.Controls.Add(title);
+            var bodyText=p.Body.Length>0?p.Body:hasTitle?"":"Ingen meddelandetext tillgänglig.";
+            if(bodyText.Length>0)
+            {
+                var preview=bodyText.Length>BodyPreview?bodyText[..BodyPreview].TrimEnd()+"…":bodyText;
+                var body=new Label{Text=preview,AutoSize=true,MaximumSize=new(TextWidth,0),Font=new Font("Segoe UI",10,p.Body.Length>0?FontStyle.Regular:FontStyle.Italic),ForeColor=p.Body.Length>0?Appearance.Ink:Appearance.Muted,Margin=new(0,2,0,10),UseMnemonic=false};
+                if(preview.Length<bodyText.Length)tips.SetToolTip(body,bodyText);
+                card.Controls.Add(body);
+            }
+            var elapsed=new Label{AutoSize=false,Width=TextWidth,Height=22,Font=new Font("Consolas",9.5f),ForeColor=Appearance.Muted,Margin=new(0,0,0,2)};
+            var state=new Label{AutoSize=true,ForeColor=Appearance.Muted,Font=new Font("Segoe UI",9),MaximumSize=new(TextWidth,0),Margin=new(0,0,0,10)};
+            card.Controls.Add(elapsed);card.Controls.Add(state);
+            views[p.Key]=(p,card,title,badge,elapsed,state);
+            var button=new Button {Text="✓  Kvittera",AutoSize=true,Tag=p.Key};Appearance.Primary(button);
+            button.Click+=(_,_)=>acknowledge((string)button.Tag!);
+            card.Controls.Add(button); cards.Controls.Add(card);
+        }
+        RefreshStatus();
+        ResumeLayout(true);
+        cards.PerformLayout();
+        var screen=Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==screenName) ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        var contentHeight=cards.Padding.Vertical+cards.Controls.Cast<Control>().Sum(c=>c.GetPreferredSize(new Size(CardWidth,0)).Height+c.Margin.Vertical);
+        ClientSize=new(CardWidth+40,Math.Min(Math.Max(80,contentHeight),Math.Max(100,(int)(screen.WorkingArea.Height*.7))));
+        ApplyPlacement();
+        if(pending.Count==0)Hide();
+        else if(show && !Visible)
+        {
+            ApplyPlacement();
+            Show();
+        }
+    }
+    public void Shutdown(){shutdown=true;Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;Close();Dispose();}
+}
