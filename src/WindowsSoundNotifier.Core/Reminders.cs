@@ -8,6 +8,10 @@ public sealed class PendingNotice
     // Visible text from the original Windows notification, kept only until acknowledged.
     public string Title { get; set; } = "";
     public string Body { get; set; } = "";
+    // From the toast XML: attribution line (e.g. the website), originating site and a private copy of its icon.
+    public string Attribution { get; set; } = "";
+    public string Site { get; set; } = "";
+    public string Image { get; set; } = "";
     public uint NotificationId { get; set; }
     public DateTimeOffset Created { get; set; }
     public DateTimeOffset Received { get; set; }

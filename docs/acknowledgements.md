@@ -6,7 +6,7 @@ Varje ny avisering får ett eget kort i ett separat fönster längst ned till v�
 
 Första ljudet spelas som vanligt. Därefter sker påminnelse var tredje minut från mottagningen (3, 6, …, 27 minuter). Från 30 minuter ges inget mer påminnelseljud men kortet ligger kvar tills det kvitteras. Varje avisering har egen tidsgräns. Datorvila eller omstart ger högst en påminnelse för missade intervall, aldrig en ljudstorm. Samtidiga ljud sammanslås enligt appens vanliga ljudbegränsning, men alla kort behålls.
 
-Global paus, avstängd programregel eller avstängd kvittensfunktion stoppar påminnelseljuden. Redan skapade kort tas inte bort av dessa val. Tidsgränsen löper även under paus och när appen är avslutad. Okvitterade kort sparas i samma lokala JSON-fil som reglerna och återställs vid start. Endast appnamn, app-ID, notifierings-ID och tider lagras, aldrig rubrik eller meddelandetext.
+Global paus, avstängd programregel eller avstängd kvittensfunktion stoppar påminnelseljuden. Redan skapade kort tas inte bort av dessa val. Tidsgränsen löper även under paus och när appen är avslutad. Okvitterade kort sparas i samma lokala JSON-fil som reglerna och återställs vid start. Utöver appnamn, app-ID, notifierings-ID och tider lagras aviseringens rubrik, text, webbplats och en bildkopia endast så länge kortet väntar på kvittens; de raderas vid kvittens och skrivs aldrig till loggen.
 
 Kvittensfönstret är appens eget Windows-fönster, inte en kopia i Windows aviseringscenter. Det skapar inte fler Windows-aviseringar och kan därför inte orsaka en notifieringsloop.
 

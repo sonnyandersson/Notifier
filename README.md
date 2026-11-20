@@ -1,5 +1,9 @@
 # Windows Sound Notifier
 
+## Version 0.5.6 – ikoner och webbplats på kvittenskorten
+
+Kvittenskorten liknar nu Windows aviseringspanel: programmets ikon står före programnamnet, avsändarens eller webbplatsens bild visas till vänster om texten och Chromes webbplatsrad (t.ex. lovable.dev) visas under meddelandet. Windows lyssnar-API lämnar inte ut bild eller webbplats, så appen läser aviseringens XML ur Windows egen aviseringsdatabas (`wpndatabase.db`, via en tillfällig kopia och Windows inbyggda SQLite) när kortet skapas. Chrome raderar sin bildfil strax efter visningen; finns den inte längre används webbplatsens favoritikon ur Chromes profil. Programikoner hämtas från Windows programlista (samma som Start-menyn). Bilder från webben, t.ex. Slack-avatarer, laddas inte ned – appen gör inga nätverksanrop. Bildkopior sparas i appens lokala mapp och raderas vid kvittens. 48 automatiska tester passerade; bygge, signering och installation av 0.5.6.1 lyckades. Verifierat med en lokal testavisering i Chromes format: programikon, bild och webbplats visades på kortet, och aviserings-ID i databasen motsvarade lyssnarens ID även för en verklig Chrome-avisering.
+
 ## Version 0.5.5 – dubblettfilter
 
 Vissa avsändare postar samma avisering två gånger inom en sekund, till exempel en webbapp som är öppen i två Chrome-flikar. En ny avisering från samma app med exakt samma rubrik och text som en avisering skapad inom 10 sekunder ignoreras nu: inget ljud och inget kvittenskort. Diagnostikloggen visar raden "DUBBLETT ignorerad" med app-ID och Windows-ID. Aviseringar utan läsbar text filtreras aldrig. 39 automatiska tester passerade; bygge, signering och installation av 0.5.5.0 lyckades. Filtret är ännu inte manuellt verifierat med en verklig dubbelavisering.

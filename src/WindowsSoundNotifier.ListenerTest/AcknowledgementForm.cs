@@ -10,7 +10,9 @@ internal sealed class AcknowledgementForm : Form
     string? playingKey;
     readonly Dictionary<string,(PendingNotice Notice,Control Card,Label Title,Label Badge,Label Elapsed,Label State)> views=[];
     readonly ToolTip tips=new(){AutoPopDelay=30000};
-    const int CardWidth=420,TextWidth=CardWidth-30,BodyPreview=700;
+    const int CardWidth=420,TextWidth=CardWidth-30,BodyPreview=700,ImageSize=48;
+    // Decoded once and shared by the cards' PictureBoxes; disposing a PictureBox does not dispose its image.
+    readonly Dictionary<string,Image> images=new(StringComparer.OrdinalIgnoreCase);
     public AcknowledgementForm(Action<string> acknowledge)
     {
         this.acknowledge=acknowledge;
@@ -73,6 +75,7 @@ internal sealed class AcknowledgementForm : Form
         cards.Controls.Clear();
         views.Clear();
         tips.RemoveAll();
+        var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Text=pending.Count==1?"1 avisering att kvittera":$"{pending.Count} aviseringar att kvittera";
         foreach(var p in pending.OrderBy(p=>p.Received))
         {
@@ -80,17 +83,41 @@ internal sealed class AcknowledgementForm : Form
             var badge=new Label{AutoSize=true,Font=new Font("Segoe UI",8,FontStyle.Bold),Margin=new(0,0,0,4)};
             var created=p.Created.ToLocalTime();
             var when=created.Date==DateTime.Today?created.ToString("HH:mm"):created.ToString("d MMM HH:mm",new System.Globalization.CultureInfo("sv-SE"));
-            var source=new Label{Text=$"{p.Name}  ·  kl. {when}",AutoSize=true,AutoEllipsis=true,Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,MaximumSize=new(TextWidth,0),Margin=new(0,0,0,2),UseMnemonic=false};
+            // Header like Windows' notification panel: small app logo, app name, time.
+            var header=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new(0,0,0,6),Padding=Padding.Empty};
+            if(LoadImage(NoticeDetails.AppLogoPath(p.AppId),used) is { } logo)
+                header.Controls.Add(new PictureBox{Image=logo,SizeMode=PictureBoxSizeMode.Zoom,Size=new(18,18),Margin=new(0,1,6,0)});
+            var source=new Label{Text=$"{p.Name}  ·  kl. {when}",AutoSize=true,AutoEllipsis=true,Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,MaximumSize=new(TextWidth-24,0),Margin=new(0,1,0,0),UseMnemonic=false};
+            header.Controls.Add(source);
+            card.Controls.Add(badge);card.Controls.Add(header);
+            // Sender/site image to the left of the text, as Windows shows it.
+            var picture=LoadImage(p.Image,used);
+            var textWidth=picture==null?TextWidth:TextWidth-ImageSize-12;
+            var text=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty,Padding=Padding.Empty};
+            if(picture!=null)
+            {
+                var content=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new(0,0,0,6),Padding=Padding.Empty};
+                content.Controls.Add(new PictureBox{Image=picture,SizeMode=PictureBoxSizeMode.Zoom,Size=new(ImageSize,ImageSize),Margin=new(0,2,12,0)});
+                content.Controls.Add(text);card.Controls.Add(content);
+            }
+            else card.Controls.Add(text);
             var hasTitle=p.Title.Length>0;
-            var title=new Label { Text=hasTitle?p.Title:p.Name,AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),ForeColor=Appearance.Ink,MaximumSize=new(TextWidth,0),Margin=new(0,0,0,4),UseMnemonic=false };
-            card.Controls.Add(badge);card.Controls.Add(source);card.Controls.Add(title);
+            var title=new Label { Text=hasTitle?p.Title:p.Name,AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),ForeColor=Appearance.Ink,MaximumSize=new(textWidth,0),Margin=new(0,0,0,4),UseMnemonic=false };
+            text.Controls.Add(title);
             var bodyText=p.Body.Length>0?p.Body:hasTitle?"":"Ingen meddelandetext tillgänglig.";
+            var attribution=Attribution(p);
             if(bodyText.Length>0)
             {
                 var preview=bodyText.Length>BodyPreview?bodyText[..BodyPreview].TrimEnd()+"…":bodyText;
-                var body=new Label{Text=preview,AutoSize=true,MaximumSize=new(TextWidth,0),Font=new Font("Segoe UI",10,p.Body.Length>0?FontStyle.Regular:FontStyle.Italic),ForeColor=p.Body.Length>0?Appearance.Ink:Appearance.Muted,Margin=new(0,2,0,10),UseMnemonic=false};
+                var body=new Label{Text=preview,AutoSize=true,MaximumSize=new(textWidth,0),Font=new Font("Segoe UI",10,p.Body.Length>0?FontStyle.Regular:FontStyle.Italic),ForeColor=p.Body.Length>0?Appearance.Ink:Appearance.Muted,Margin=new(0,2,0,attribution.Length>0?4:10),UseMnemonic=false};
                 if(preview.Length<bodyText.Length)tips.SetToolTip(body,bodyText);
-                card.Controls.Add(body);
+                text.Controls.Add(body);
+            }
+            if(attribution.Length>0)
+            {
+                var site=new Label{Text=attribution,AutoSize=true,AutoEllipsis=true,MaximumSize=new(textWidth,0),Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,Margin=new(0,0,0,10),UseMnemonic=false};
+                if(p.Site.Length>0)tips.SetToolTip(site,p.Site);
+                text.Controls.Add(site);
             }
             var elapsed=new Label{AutoSize=false,Width=TextWidth,Height=22,Font=new Font("Consolas",9.5f),ForeColor=Appearance.Muted,Margin=new(0,0,0,2)};
             var state=new Label{AutoSize=true,ForeColor=Appearance.Muted,Font=new Font("Segoe UI",9),MaximumSize=new(TextWidth,0),Margin=new(0,0,0,10)};
@@ -100,6 +127,7 @@ internal sealed class AcknowledgementForm : Form
             button.Click+=(_,_)=>acknowledge((string)button.Tag!);
             card.Controls.Add(button); cards.Controls.Add(card);
         }
+        foreach(var stale in images.Keys.Where(k=>!used.Contains(k)).ToList()){images[stale].Dispose();images.Remove(stale);}
         RefreshStatus();
         ResumeLayout(true);
         cards.PerformLayout();
@@ -114,5 +142,25 @@ internal sealed class AcknowledgementForm : Form
             Show();
         }
     }
-    public void Shutdown(){shutdown=true;Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;Close();Dispose();}
+    Image? LoadImage(string path,HashSet<string> used)
+    {
+        if(path.Length==0)return null;
+        if(images.TryGetValue(path,out var cached)){used.Add(path);return cached;}
+        try
+        {
+            if(!File.Exists(path))return null;
+            using var stream=new MemoryStream(File.ReadAllBytes(path));
+            using var image=Image.FromStream(stream);
+            var copy=new Bitmap(image);
+            images[path]=copy;used.Add(path);return copy;
+        }
+        catch(Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException){return null;}
+    }
+    // The website (Chrome's attribution line), or the site from the launch arguments.
+    static string Attribution(PendingNotice p)
+    {
+        var text=p.Attribution.Length>0?p.Attribution:Uri.TryCreate(p.Site,UriKind.Absolute,out var site)?site.Host:"";
+        return text.Length>0 && !p.Body.TrimEnd().EndsWith(text,StringComparison.OrdinalIgnoreCase)?text:"";
+    }
+    public void Shutdown(){shutdown=true;Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;Close();Dispose();foreach(var image in images.Values)image.Dispose();images.Clear();}
 }

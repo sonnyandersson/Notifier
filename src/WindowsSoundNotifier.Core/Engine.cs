@@ -29,7 +29,7 @@ public sealed class Settings
         if (AcknowledgementCorner is not ("BottomLeft" or "BottomRight" or "TopLeft" or "TopRight")) AcknowledgementCorner="BottomLeft";
         AcknowledgementScreen ??= "";
         Pending ??= [];
-        foreach (var p in Pending) if (p != null) { p.Title ??= ""; p.Body ??= ""; }
+        foreach (var p in Pending) if (p != null) { p.Title ??= ""; p.Body ??= ""; p.Attribution ??= ""; p.Site ??= ""; p.Image ??= ""; }
         if (Pending.Any(p => p == null || string.IsNullOrWhiteSpace(p.Key) || string.IsNullOrWhiteSpace(p.AppId)) || Pending.Select(p => p.Key).Distinct().Count() != Pending.Count) throw new InvalidDataException("Ogiltiga kvittensposter.");
         foreach (var r in Rules) { r.Volume = Math.Clamp(r.Volume, 0, 100); r.Sound ??= ""; }
     }

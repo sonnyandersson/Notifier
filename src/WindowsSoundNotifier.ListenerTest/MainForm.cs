@@ -41,6 +41,10 @@ internal sealed class MainForm : Form
     string? soundingNotice;
     readonly Label activityBadge=new(){AutoSize=true,Padding=new(14,7,14,7),Font=new Font("Segoe UI",10,FontStyle.Bold)};
     readonly Icon appIcon=AppIcon.Create();
+    // Detail lookups per pending card (toast XML, icon); retried briefly in case Windows has not stored it yet.
+    readonly Dictionary<string,int> detailAttempts=[];
+    readonly HashSet<string> logoAttempts=new(StringComparer.OrdinalIgnoreCase);
+    const int DetailTries=4;
 
     public MainForm(bool background)
     {
@@ -144,6 +148,7 @@ internal sealed class MainForm : Form
             if(store.Warning!=null) Write(store.Warning);
             try { Write("Paket: "+Package.Current.Id.FullName); } catch(Exception ex) {Write(ex.Message);}
             await RefreshStartup(); await StartListener(false); deviceTimer.Start();
+            NoticeDetails.Prune(settings.Pending);
             UpdatePending(true);reminderTimer.Start();cardTimer.Start();
             if(background) HideToTray();
         };
@@ -314,10 +319,10 @@ internal sealed class MainForm : Form
                 if(lastAccess!=access.ToString())Write(status.Text+". Tillåt appen i Windows → Sekretess och säkerhet → Aviseringar.");
                 lastAccess=access.ToString();return;
             }
-            lastAccess=access.ToString();var all=new List<Notice>();
+            lastAccess=access.ToString();var all=new List<Notice>();var sources=new Dictionary<string,UserNotification>();
             foreach(var n in await listener.GetNotificationsAsync(NotificationKinds.Toast))
             {
-                try{var (title,body)=ReadText(n);all.Add(new(n.AppInfo.AppUserModelId,n.AppInfo.DisplayInfo.DisplayName,n.Id,n.CreationTime,title,body));}
+                try{var (title,body)=ReadText(n);var notice=new Notice(n.AppInfo.AppUserModelId,n.AppInfo.DisplayInfo.DisplayName,n.Id,n.CreationTime,title,body);all.Add(notice);sources[notice.Key]=n;}
                 catch(Exception ex){Write($"Metadatafel ID={n.Id}: {ex.Message}");}
             }
             if(exiting)return;
@@ -335,6 +340,9 @@ internal sealed class MainForm : Form
                 if(settings.Enabled && r.Enabled) _=Play(r.Sound.Length==0?settings.Sound:r.Sound,r.Volume,false,r.RequireAcknowledgement?n.Key:null);
                 else Write(settings.Enabled?"Inget ljud: regeln är av.":"Inget ljud: notifieraren är pausad.");
             }
+            await LoadDetails();
+            foreach(var appId in settings.Pending.Select(p=>p.AppId).Distinct().ToList())
+                if(logoAttempts.Add(appId))await SaveLogo(appId,all.Where(n=>n.AppId==appId).Select(n=>sources.GetValueOrDefault(n.Key)).FirstOrDefault(n=>n!=null));
         }
         catch(Exception ex){Write($"Notifieringsfel: 0x{ex.HResult:X8} {ex.Message}");}
         finally{busy=false;}
@@ -353,6 +361,40 @@ internal sealed class MainForm : Form
         }
         catch{return ("","");}
     }
+    // Reads attribution, site and icon for new cards from Windows' notification database.
+    // The first attempt runs right away: Chrome deletes its icon file shortly after showing the toast.
+    // Cards without details (e.g. from before 0.5.6) are looked up a few times per session.
+    async Task LoadDetails()
+    {
+        foreach(var key in detailAttempts.Keys.Where(k=>!settings.Pending.Any(p=>p.Key==k)).ToList())detailAttempts.Remove(key);
+        var now=DateTimeOffset.UtcNow;var changed=false;
+        foreach(var p in settings.Pending.Where(p=>(now-p.Received<TimeSpan.FromSeconds(30) || p.Attribution.Length+p.Site.Length+p.Image.Length==0) && detailAttempts.GetValueOrDefault(p.Key)<DetailTries).ToList())
+        {
+            var attempt=detailAttempts.GetValueOrDefault(p.Key)+1;detailAttempts[p.Key]=attempt;
+            try
+            {
+                var result=await Task.Run(()=>NoticeDetails.Lookup(p));
+                if(!result.Found){Write($"Aviseringsdetaljer ej hittade: ID={p.NotificationId}; försök {attempt}/{DetailTries}");continue;}
+                detailAttempts[p.Key]=int.MaxValue;
+                if(!settings.Pending.Contains(p)){NoticeDetails.Forget(new(){Image=result.Image});continue;}
+                p.Attribution=result.Details.Attribution;p.Site=result.Details.Site;p.Image=result.Image;changed=true;
+                Write($"Aviseringsdetaljer: ID={p.NotificationId}; ikon={(result.Source.Length>0?result.Source:"ingen")}");
+            }
+            catch(Exception ex){Write($"Aviseringsdetaljer misslyckades: ID={p.NotificationId}; {ex.Message}");}
+        }
+        if(changed){Save();UpdatePending(false);}
+    }
+    async Task SaveLogo(string appId,UserNotification? n)
+    {
+        try
+        {
+            var path=NoticeDetails.AppLogoPath(appId);
+            if(File.Exists(path))return;
+            await NoticeDetails.SaveAppLogo(appId,n);
+            if(File.Exists(path))UpdatePending(false);else Write($"Programikon saknas: app-ID={appId}");
+        }
+        catch(Exception ex){Write($"Programikon saknas: app-ID={appId}; {ex.Message}");}
+    }
     void SendTest()
     {
         try
@@ -370,7 +412,9 @@ internal sealed class MainForm : Form
     }
     void Acknowledge(string key)
     {
-        if(!Reminders.Acknowledge(settings,key))return;
+        var notice=settings.Pending.FirstOrDefault(p=>p.Key==key);
+        if(notice==null || !Reminders.Acknowledge(settings,key))return;
+        NoticeDetails.Forget(notice);
         if(soundingNotice==key)soundCancellation?.Cancel();
         Save();UpdatePending(false);Write("En avisering kvitterad.");
     }

@@ -46,6 +46,30 @@ var card=texted.Pending[0];
 Check(card.NextReminder(time)==time.AddMinutes(3) && card.NextReminder(time.AddMinutes(4))==time.AddMinutes(6),"Next reminder time shown before it plays");
 Reminders.TakeDue(texted,time.AddMinutes(6));Check(card.NextReminder(time.AddMinutes(6))==time.AddMinutes(9),"Next reminder advances after a reminder");
 Check(card.NextReminder(time.AddMinutes(27))==null && card.NextReminder(time.AddMinutes(40))==null,"No next reminder once reminders end");
+const string chromeToast="""
+<toast launch="0|0|Profile 5|Chrome|0|https://lovable.dev/|p#https://lovable.dev/#1tool-approval-main:agent#00000000000899#tcb:6RL7CUKB" displayTimestamp="2026-11-20T07:01:42Z">
+ <visual><binding template="ToastGeneric">
+  <text>Waiting for your input</text>
+  <text>Review the pending action to continue.</text>
+  <text placement="attribution">lovable.dev</text>
+  <image placement="appLogoOverride" src="C:\Users\u\AppData\Local\Google\Chrome\User Data\Notification Resources\d81f.tmp" hint-crop="none"/>
+ </binding></visual>
+</toast>
+""";
+var chrome=ToastDetails.Parse(chromeToast);
+Check(chrome.Attribution=="lovable.dev" && chrome.Texts.SequenceEqual(["Waiting for your input","Review the pending action to continue."]),"Chrome attribution read separately from message text");
+Check(chrome.Image.EndsWith(@"Notification Resources\d81f.tmp") && chrome.Site=="https://lovable.dev/" && chrome.Profile=="Profile 5","Chrome icon file, site and profile read from toast XML");
+var slack=ToastDetails.Parse("""<toast><visual><binding template="ToastGeneric"><text>Peter</text><text>Tjo</text><image placement="appLogoOverride" hint-crop="circle" src="https://ca.slack-edge.com/x-192"/></binding></visual></toast>""");
+Check(slack.Image=="" && slack.Attribution=="" && slack.Site=="","Web images are not used (no network requests)");
+Check(ToastDetails.LocalPath("file:///C%3A%5CUsers%5Cu%5CPictures%5Cbild%20%C3%A4.png")==@"C:\Users\u\Pictures\bild ä.png" && ToastDetails.LocalPath(@"\\server\share\x.png")=="" && ToastDetails.LocalPath("ms-appx:///Assets/x.png")=="","Only local file paths accepted as images");
+Check(ToastDetails.Parse("not xml")==ToastDetails.Empty && ToastDetails.Parse(null)==ToastDetails.Empty && ToastDetails.Parse("<toast launch=\"0|0|..\\..|Chrome|0|https://a.example/|x\"><visual><binding template=\"ToastGeneric\"/></visual></toast>").Profile=="","Broken XML and unsafe profile names ignored");
+var arrival=new DateTimeOffset(2026,11,20,7,1,42,TimeSpan.Zero);
+var otherToast=chromeToast.Replace("Waiting for your input","Something else");
+Check(ToastDetails.Pick([new(17470,"Chrome",arrival,otherToast),new(17471,"Chrome",arrival,chromeToast)],"Chrome",17471,arrival,"Waiting for your input")?.Attribution=="lovable.dev","Stored toast found by Windows ID");
+Check(ToastDetails.Pick([new(17471,"Chrome",arrival,otherToast)],"Chrome",17471,arrival,"Waiting for your input")==null,"Same ID with other headline is not used");
+Check(ToastDetails.Pick([new(1,"Chrome",arrival.AddSeconds(40),chromeToast),new(2,"Chrome",arrival.AddSeconds(2),chromeToast),new(3,"Edge",arrival,chromeToast)],"Chrome",99,arrival,"Waiting for your input")!=null
+   && ToastDetails.Pick([new(3,"Edge",arrival,chromeToast),new(4,"Chrome",arrival.AddMinutes(2),chromeToast)],"Chrome",99,arrival,"Waiting for your input")==null,"Fallback match requires same app, headline and arrival within a minute");
+Check(ToastDetails.Pick([new(5,"Chrome",arrival,chromeToast)],"Chrome",6,arrival,"")==null,"Notices without headline only match by ID");
 try
 {
  var path=Path.Combine(directory,"settings.json");var store=new SettingsStore(path);
@@ -53,7 +77,7 @@ try
  var loaded=store.Load();Check(loaded.DeviceId==settings.DeviceId && loaded.Rules[0].Enabled,"Settings round trip retains device and rules");
  settings.Rules[0].RequireAcknowledgement=true;settings.Pending=reminders.Pending;store.Save(settings);
  loaded=store.Load();Check(loaded.Rules[0].RequireAcknowledgement && loaded.Pending.Single().Key==fresh.Key && Reminders.TakeDue(loaded,time.AddHours(1)).Count==0,"Pending cards and expired sound deadline survive restart");
- loaded.Pending.Add(new(){Key="x",AppId="y",Title=null!,Body=null!});loaded.Validate();Check(loaded.Pending[^1].Title=="" && loaded.Pending[^1].Body=="","Older cards without text load safely");
+ loaded.Pending.Add(new(){Key="x",AppId="y",Title=null!,Body=null!,Attribution=null!,Site=null!,Image=null!});loaded.Validate();Check(loaded.Pending[^1].Title=="" && loaded.Pending[^1].Body=="" && loaded.Pending[^1].Attribution=="" && loaded.Pending[^1].Site=="" && loaded.Pending[^1].Image=="","Older cards without text or details load safely");
  File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0,"Existing settings migrate with no pending cards");
  File.WriteAllText(path,"broken json");var recovered=store.Load();Check(store.Warning!=null && !recovered.UnknownEnabled && Directory.GetFiles(directory,"*.recovered-*").Length==1,"Corrupt settings preserved and safe defaults loaded");
  settings.Volume=500;settings.Rules[0].Volume=-10;settings.Validate();Check(settings.Volume==100 && settings.Rules[0].Volume==0,"Volume clamped safely");
