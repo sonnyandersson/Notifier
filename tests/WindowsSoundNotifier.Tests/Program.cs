@@ -70,6 +70,23 @@ Check(ToastDetails.Pick([new(17471,"Chrome",arrival,otherToast)],"Chrome",17471,
 Check(ToastDetails.Pick([new(1,"Chrome",arrival.AddSeconds(40),chromeToast),new(2,"Chrome",arrival.AddSeconds(2),chromeToast),new(3,"Edge",arrival,chromeToast)],"Chrome",99,arrival,"Waiting for your input")!=null
    && ToastDetails.Pick([new(3,"Edge",arrival,chromeToast),new(4,"Chrome",arrival.AddMinutes(2),chromeToast)],"Chrome",99,arrival,"Waiting for your input")==null,"Fallback match requires same app, headline and arrival within a minute");
 Check(ToastDetails.Pick([new(5,"Chrome",arrival,chromeToast)],"Chrome",6,arrival,"")==null,"Notices without headline only match by ID");
+var slackApp=new WatchedApp{Name="Slack",ProcessName="Slack",Launch="91750D7E.Slack_8she8kybcnzg4!Slack"};
+var toolApp=new WatchedApp{Name="Verktyg",ProcessName="tool",Launch=@"C:\Program Files\Tool\tool.exe"};
+Check(AppWatch.IsAppId(slackApp.Launch) && !AppWatch.IsAppId(toolApp.Launch) && !AppWatch.IsAppId(@"C:\a!b\x.exe"),"Packaged app IDs told apart from program paths");
+Check(AppWatch.Missing([slackApp,toolApp],["slack","explorer"]).Single()==toolApp,"Running program (any case) is not started again");
+Check(AppWatch.Missing([slackApp,toolApp],["explorer.exe"]).Count==2 && AppWatch.Missing([new WatchedApp{ProcessName="off",Launch="x!y",Enabled=false}],[]).Count==0,"Missing programs found; disabled entries never started");
+Check(AppWatch.NormalizeProcessName(" Slack.EXE ")=="Slack" && AppWatch.Contains([slackApp],"slack.exe"),"Process names compared without .exe");
+var watchSettings=new Settings{WatchIntervalMinutes=1,WatchedApps=[new(){ProcessName="a.exe",Launch="x!y"},new(){ProcessName=" ",Launch="x!y"},new(){ProcessName="b",Launch=""},null!]};
+watchSettings.Validate();
+Check(watchSettings.WatchedApps.Single() is {ProcessName:"a",Name:"a"} && watchSettings.WatchIntervalMinutes==AppWatch.MinIntervalMinutes,"Invalid watch entries dropped and interval clamped");
+Check(new Settings().WatchIntervalMinutes==50,"Default watch interval is 50 minutes");
+var schedule=new WatchSchedule(time.AddMinutes(2));
+Check(!schedule.Due(time) && schedule.Due(time.AddMinutes(2)),"First watch check after startup delay");
+schedule.Checked(time.AddMinutes(2),50);
+Check(!schedule.Due(time.AddMinutes(51)) && schedule.Due(time.AddMinutes(52)),"Next watch check one interval later");
+schedule.Reschedule(time.AddMinutes(10),20);Check(schedule.Next==time.AddMinutes(22),"Changed interval counts from latest check");
+schedule.Reschedule(time.AddMinutes(40),20);Check(schedule.Next==time.AddMinutes(40),"Shortened interval never schedules in the past");
+schedule.Checked(time.AddHours(8),50);Check(schedule.Next==time.AddHours(8).AddMinutes(50),"Check after sleep runs once, not as catch-up burst");
 try
 {
  var path=Path.Combine(directory,"settings.json");var store=new SettingsStore(path);
@@ -78,7 +95,9 @@ try
  settings.Rules[0].RequireAcknowledgement=true;settings.Pending=reminders.Pending;store.Save(settings);
  loaded=store.Load();Check(loaded.Rules[0].RequireAcknowledgement && loaded.Pending.Single().Key==fresh.Key && Reminders.TakeDue(loaded,time.AddHours(1)).Count==0,"Pending cards and expired sound deadline survive restart");
  loaded.Pending.Add(new(){Key="x",AppId="y",Title=null!,Body=null!,Attribution=null!,Site=null!,Image=null!});loaded.Validate();Check(loaded.Pending[^1].Title=="" && loaded.Pending[^1].Body=="" && loaded.Pending[^1].Attribution=="" && loaded.Pending[^1].Site=="" && loaded.Pending[^1].Image=="","Older cards without text or details load safely");
- File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0,"Existing settings migrate with no pending cards");
+ slackApp.Status="Startades 10:00";settings.WatchedApps=[slackApp];settings.WatchIntervalMinutes=30;store.Save(settings);
+ loaded=store.Load();Check(loaded.WatchedApps.Single() is {Name:"Slack",ProcessName:"Slack",Launch:"91750D7E.Slack_8she8kybcnzg4!Slack",Enabled:true,Status:""} && loaded.WatchIntervalMinutes==30 && !File.ReadAllText(path).Contains("Startades"),"Watched programs saved; session status is not");
+ File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0 && loaded.WatchedApps.Count==0 && loaded.WatchIntervalMinutes==50,"Existing settings migrate with no pending cards or watched programs");
  File.WriteAllText(path,"broken json");var recovered=store.Load();Check(store.Warning!=null && !recovered.UnknownEnabled && Directory.GetFiles(directory,"*.recovered-*").Length==1,"Corrupt settings preserved and safe defaults loaded");
  settings.Volume=500;settings.Rules[0].Volume=-10;settings.Validate();Check(settings.Volume==100 && settings.Rules[0].Volume==0,"Volume clamped safely");
  settings.Rules.Add(settings.Rules[0]);try{settings.Validate();throw new Exception("FAIL: duplicate rules accepted");}catch(InvalidDataException){passed++;Console.WriteLine("PASS: Duplicate app IDs rejected");}

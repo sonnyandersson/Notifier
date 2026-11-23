@@ -21,6 +21,8 @@ public sealed class Settings
     public string AcknowledgementScreen { get; set; } = "";
     public List<Rule> Rules { get; set; } = [];
     public List<PendingNotice> Pending { get; set; } = [];
+    public List<WatchedApp> WatchedApps { get; set; } = [];
+    public int WatchIntervalMinutes { get; set; } = AppWatch.DefaultIntervalMinutes;
     public void Validate()
     {
         if (Version != 1 || Rules == null || Rules.Any(r => r == null || string.IsNullOrWhiteSpace(r.AppId))) throw new InvalidDataException("Ogiltig inställningsversion eller regler.");
@@ -32,6 +34,7 @@ public sealed class Settings
         foreach (var p in Pending) if (p != null) { p.Title ??= ""; p.Body ??= ""; p.Attribution ??= ""; p.Site ??= ""; p.Image ??= ""; }
         if (Pending.Any(p => p == null || string.IsNullOrWhiteSpace(p.Key) || string.IsNullOrWhiteSpace(p.AppId)) || Pending.Select(p => p.Key).Distinct().Count() != Pending.Count) throw new InvalidDataException("Ogiltiga kvittensposter.");
         foreach (var r in Rules) { r.Volume = Math.Clamp(r.Volume, 0, 100); r.Sound ??= ""; }
+        AppWatch.Validate(this);
     }
     public Rule Discover(Notice n)
     {

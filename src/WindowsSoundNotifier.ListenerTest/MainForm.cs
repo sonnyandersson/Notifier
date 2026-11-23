@@ -32,6 +32,12 @@ internal sealed class MainForm : Form
     readonly System.Windows.Forms.Timer cardTimer = new() { Interval=1000 };
     readonly System.Windows.Forms.Timer timer = new() { Interval=2000 };
     readonly System.Windows.Forms.Timer deviceTimer = new() { Interval=10000 };
+    // Watched programs: wall-clock checks every WatchIntervalMinutes, ticking every 30 s so sleep cannot stretch the interval.
+    readonly System.Windows.Forms.Timer watchTimer = new() { Interval=30000 };
+    readonly WatchSchedule watchSchedule = new(DateTimeOffset.Now+AppWatch.FirstCheckDelay);
+    readonly DataGridView watchGrid = new() { Dock=DockStyle.Fill, AutoGenerateColumns=false, AllowUserToAddRows=false, AllowUserToDeleteRows=false, AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill, SelectionMode=DataGridViewSelectionMode.FullRowSelect, MultiSelect=false };
+    readonly BindingList<WatchedApp> watched;
+    readonly Label watchStatus = new() { AutoSize=true };
     UserNotificationListener? listener;
     HashSet<string> current = [];
     bool initializing=true, busy, subscribed, exiting, playing, startupBusy;
@@ -53,12 +59,13 @@ internal sealed class MainForm : Form
         acknowledgements=new AcknowledgementForm(Acknowledge);
         acknowledgements.SetPlacement(settings.AcknowledgementCorner,settings.AcknowledgementScreen);
         rows = new(settings.Rules);
+        watched = new(settings.WatchedApps);
         Text="Windows Sound Notifier"; Font=new Font("Segoe UI",10);BackColor=Appearance.Canvas;
         ClientSize=new(1180,820); MinimumSize=new(960,620);
         Icon=appIcon;
         var tabs = new TabControl { Dock=DockStyle.Fill };
         var general = new TabPage("Allmänt"); var rules = new TabPage("Program och regler"); var diagnostic = new TabPage("Diagnostik");
-        tabs.TabPages.AddRange([general,rules,diagnostic]); Controls.Add(tabs);
+        tabs.TabPages.AddRange([general,rules,BuildWatchTab(),diagnostic]); Controls.Add(tabs);
         var flow = new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown, WrapContents=false, AutoScroll=true, Padding=new(15) };
         general.Controls.Add(flow);
         flow.Controls.Add(enabled); flow.Controls.Add(startup); flow.Controls.Add(new Label { Text="Ljudutgång (ingen reservutgång används)", AutoSize=true }); flow.Controls.Add(devices); flow.Controls.Add(deviceStatus);
@@ -142,6 +149,7 @@ internal sealed class MainForm : Form
         timer.Tick += async (_,_)=>await Sync(); deviceTimer.Tick += (_,_)=>CheckDevice();
         reminderTimer.Tick+=async (_,_)=>await Remind();
         cardTimer.Tick+=(_,_)=>acknowledgements.RefreshStatus();
+        watchTimer.Tick+=(_,_)=>{if(watchSchedule.Due(DateTimeOffset.Now))CheckWatched(false);};
         Shown += async (_,_)=>
         {
             RefreshDevices(); initializing=false; UpdateTray();
@@ -150,11 +158,12 @@ internal sealed class MainForm : Form
             await RefreshStartup(); await StartListener(false); deviceTimer.Start();
             NoticeDetails.Prune(settings.Pending);
             UpdatePending(true);reminderTimer.Start();cardTimer.Start();
+            UpdateWatchStatus();watchTimer.Start();
             if(background) HideToTray();
         };
         Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized)HideToTray();};
         FormClosing += (_,e)=> {if(!exiting) {e.Cancel=true;HideToTray();}};
-        FormClosed += (_,_)=> {reminderTimer.Stop();cardTimer.Stop();reminderTimer.Dispose();cardTimer.Dispose();acknowledgements.Shutdown();timer.Stop();deviceTimer.Stop();timer.Dispose();deviceTimer.Dispose();tray.Visible=false;tray.Dispose();if(subscribed && listener!=null)listener.NotificationChanged-=Changed;};
+        FormClosed += (_,_)=> {watchTimer.Stop();watchTimer.Dispose();reminderTimer.Stop();cardTimer.Stop();reminderTimer.Dispose();cardTimer.Dispose();acknowledgements.Shutdown();timer.Stop();deviceTimer.Stop();timer.Dispose();deviceTimer.Dispose();tray.Visible=false;tray.Dispose();if(subscribed && listener!=null)listener.NotificationChanged-=Changed;};
         ApplyAppearance(tabs,general,flow,rules,diagnostic);
     }
     void ApplyAppearance(TabControl tabs,TabPage general,FlowLayoutPanel flow,TabPage rules,TabPage diagnostic)
@@ -207,7 +216,7 @@ internal sealed class MainForm : Form
         tabs.Padding=new(24,12);tabs.Font=new Font("Segoe UI",10);tabs.DrawMode=TabDrawMode.OwnerDrawFixed;
         tabs.DrawItem+=(_,e)=>{var selected=e.Index==tabs.SelectedIndex;using var brush=new SolidBrush(selected?Color.White:Appearance.Canvas);e.Graphics.FillRectangle(brush,e.Bounds);TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,e.Bounds,selected?Appearance.Accent:Appearance.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);if(selected){using var pen=new Pen(Appearance.Accent,3);e.Graphics.DrawLine(pen,e.Bounds.Left+12,e.Bounds.Bottom-2,e.Bounds.Right-12,e.Bounds.Bottom-2);}};
         foreach(TabPage page in tabs.TabPages){page.BackColor=Appearance.Canvas;page.Padding=new(10);}
-        rules.Padding=new(22);diagnostic.Padding=new(22);
+        rules.Padding=new(22);diagnostic.Padding=new(22);tabs.TabPages[2].Padding=new(22);
         Appearance.Style(this);
         Appearance.Primary((System.Windows.Forms.Button)original[12]);
         var heading=new Panel{Dock=DockStyle.Top,Height=88,BackColor=Color.White,Padding=new(28,16,28,12)};
@@ -217,14 +226,110 @@ internal sealed class MainForm : Form
         activityBadge.SizeChanged+=(_,_)=>activityBadge.Location=new(heading.ClientSize.Width-activityBadge.Width-28,33);
         Controls.Add(heading);
         var footer=new Label{Text="LOKALT PÅ DIN DATOR     •     Inställningarna sparas automatiskt",Dock=DockStyle.Bottom,Height=36,TextAlign=ContentAlignment.MiddleLeft,Padding=new(28,0,0,0),ForeColor=Appearance.Muted,Font=new Font("Segoe UI",9)};Controls.Add(footer);
-        grid.BackgroundColor=Color.White;grid.BorderStyle=BorderStyle.None;grid.RowHeadersVisible=false;grid.EnableHeadersVisualStyles=false;
-        grid.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.FromArgb(226,232,240),ForeColor=Appearance.Ink,Font=new Font("Segoe UI",9,FontStyle.Bold),Padding=new(8)};
-        grid.ColumnHeadersHeight=54;grid.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        grid.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.White,ForeColor=Appearance.Ink,SelectionBackColor=Color.FromArgb(219,234,254),SelectionForeColor=Appearance.Ink,Padding=new(6),Font=new Font("Segoe UI",10)};
-        grid.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(248,250,252);grid.RowTemplate.Height=48;grid.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;grid.GridColor=Color.FromArgb(226,232,240);
+        foreach(var g in new[]{grid,watchGrid})
+        {
+            g.BackgroundColor=Color.White;g.BorderStyle=BorderStyle.None;g.RowHeadersVisible=false;g.EnableHeadersVisualStyles=false;
+            g.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.FromArgb(226,232,240),ForeColor=Appearance.Ink,Font=new Font("Segoe UI",9,FontStyle.Bold),Padding=new(8)};
+            g.ColumnHeadersHeight=54;g.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            g.DefaultCellStyle=new DataGridViewCellStyle{BackColor=Color.White,ForeColor=Appearance.Ink,SelectionBackColor=Color.FromArgb(219,234,254),SelectionForeColor=Appearance.Ink,Padding=new(6),Font=new Font("Segoe UI",10)};
+            g.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(248,250,252);g.RowTemplate.Height=48;g.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;g.GridColor=Color.FromArgb(226,232,240);
+        }
         grid.Columns[2].Visible=false;grid.Columns[1].FillWeight=95;grid.Columns[3].FillWeight=140;
         log.BackColor=Color.FromArgb(15,23,42);log.ForeColor=Color.FromArgb(203,213,225);log.Font=new Font("Consolas",9);log.BorderStyle=BorderStyle.None;
         ResizeCards();
+    }
+    TabPage BuildWatchTab()
+    {
+        var page=new TabPage("Håll igång");
+        var top=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new(0,0,0,12)};
+        top.Controls.Add(new Label{Text="Programmen i listan kontrolleras regelbundet. Körs ett program inte, till exempel Slack efter en krasch eller stängning, startar Notifier det igen.",AutoSize=true});
+        var interval=new NumericUpDown{Minimum=AppWatch.MinIntervalMinutes,Maximum=AppWatch.MaxIntervalMinutes,Value=settings.WatchIntervalMinutes,Width=90};
+        interval.ValueChanged+=(_,_)=>{settings.WatchIntervalMinutes=(int)interval.Value;watchSchedule.Reschedule(DateTimeOffset.Now,settings.WatchIntervalMinutes);Save();UpdateWatchStatus();};
+        var row=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=new(0,6,0,0)};
+        row.Controls.Add(new Label{Text="Kontrollera var",AutoSize=true,Margin=new(0,5,8,0)});row.Controls.Add(interval);row.Controls.Add(new Label{Text="minut",AutoSize=true,Margin=new(8,5,0,0)});
+        var buttons=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=new(0,6,0,0)};
+        buttons.Controls.Add(Button("Lägg till öppet program…",AddRunning));
+        buttons.Controls.Add(Button("Lägg till programfil…",AddFile));
+        buttons.Controls.Add(Button("Kontrollera nu",()=>CheckWatched(true)));
+        top.Controls.Add(row);top.Controls.Add(buttons);top.Controls.Add(watchStatus);
+        watchGrid.Columns.Add(new DataGridViewCheckBoxColumn{DataPropertyName="Enabled",HeaderText="Aktiv",FillWeight=38});
+        watchGrid.Columns.Add(new DataGridViewTextBoxColumn{DataPropertyName="Name",HeaderText="Program",ReadOnly=true,FillWeight=70});
+        watchGrid.Columns.Add(new DataGridViewTextBoxColumn{DataPropertyName="ProcessName",HeaderText="Process",ReadOnly=true,FillWeight=50});
+        watchGrid.Columns.Add(new DataGridViewTextBoxColumn{DataPropertyName="Launch",HeaderText="Startas via",ReadOnly=true,FillWeight=130});
+        watchGrid.Columns.Add(new DataGridViewTextBoxColumn{DataPropertyName="Status",HeaderText="Senaste kontroll",ReadOnly=true,FillWeight=90});
+        var remove=new DataGridViewButtonColumn{Text="Ta bort",UseColumnTextForButtonValue=true,FillWeight=30};watchGrid.Columns.Add(remove);
+        watchGrid.DataSource=watched;
+        watchGrid.CurrentCellDirtyStateChanged+=(_,_)=>{if(watchGrid.IsCurrentCellDirty)watchGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);};
+        watchGrid.CellValueChanged+=(_,_)=>{Save();UpdateWatchStatus();};
+        watchGrid.CellContentClick+=(_,e)=>
+        {
+            if(e.RowIndex<0 || watchGrid.Columns[e.ColumnIndex]!=remove)return;
+            var app=watched[e.RowIndex];watched.RemoveAt(e.RowIndex);Save();UpdateWatchStatus();
+            Write($"Håll igång: {app.Name} borttaget ur listan.");
+        };
+        page.Controls.Add(watchGrid);page.Controls.Add(top);
+        return page;
+    }
+    void AddRunning()
+    {
+        List<AppLauncher.Candidate> candidates;
+        try{candidates=AppLauncher.Candidates().Where(c=>!AppWatch.Contains(settings.WatchedApps,c.ProcessName)).ToList();}
+        catch(Exception ex){Write("Håll igång: kunde inte läsa öppna program: "+ex.Message);return;}
+        if(candidates.Count==0){MessageBox.Show(this,"Inga nya program med öppet fönster hittades. Öppna programmet först eller välj dess programfil.","Håll igång");return;}
+        using var dialog=new Form{Text="Lägg till öppet program",StartPosition=FormStartPosition.CenterParent,ClientSize=new(620,440),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,Font=Font,BackColor=Color.White,Padding=new(14)};
+        var list=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,BorderStyle=BorderStyle.FixedSingle};
+        list.Items.AddRange([..candidates]);
+        list.SelectedIndex=Math.Max(0,candidates.FindIndex(c=>c.ProcessName.Equals("slack",StringComparison.OrdinalIgnoreCase)));
+        var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft,Padding=new(0,12,0,0)};
+        var ok=new Button{Text="Lägg till",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Avbryt",DialogResult=DialogResult.Cancel,AutoSize=true};
+        footer.Controls.Add(ok);footer.Controls.Add(cancel);
+        dialog.Controls.Add(list);dialog.Controls.Add(footer);
+        dialog.Controls.Add(new Label{Text="Välj programmet som alltid ska vara igång:",Dock=DockStyle.Top,AutoSize=true,Padding=new(0,0,0,8)});
+        dialog.AcceptButton=ok;dialog.CancelButton=cancel;
+        list.DoubleClick+=(_,_)=>{if(list.SelectedItem!=null)dialog.DialogResult=DialogResult.OK;};
+        Appearance.Style(dialog);Appearance.Primary(ok);
+        if(dialog.ShowDialog(this)==DialogResult.OK && list.SelectedItem is AppLauncher.Candidate chosen)AddWatched(chosen);
+    }
+    void AddFile()
+    {
+        using var d=new OpenFileDialog{Filter="Program|*.exe",CheckFileExists=true,InitialDirectory=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)};
+        if(d.ShowDialog(this)==DialogResult.OK)AddWatched(AppLauncher.FromFile(d.FileName));
+    }
+    void AddWatched(AppLauncher.Candidate c)
+    {
+        if(AppWatch.Contains(settings.WatchedApps,c.ProcessName)){MessageBox.Show(this,$"{c.ProcessName}.exe finns redan i listan.","Håll igång");return;}
+        watched.Add(new WatchedApp{Name=c.Name,ProcessName=c.ProcessName,Launch=c.Launch});
+        Save();UpdateWatchStatus();
+        Write($"Håll igång: {c.Name} tillagt; process={c.ProcessName}.exe; startas via {c.Launch}");
+    }
+    void CheckWatched(bool manual)
+    {
+        var now=DateTimeOffset.Now;
+        watchSchedule.Checked(now,settings.WatchIntervalMinutes);
+        var active=settings.WatchedApps.Where(a=>a.Enabled).ToList();
+        foreach(var a in settings.WatchedApps.Where(a=>!a.Enabled))a.Status="Av";
+        if(active.Count>0)
+        {
+            try
+            {
+                var missing=AppWatch.Missing(active,AppLauncher.RunningProcessNames());
+                foreach(var a in active.Except(missing))a.Status=$"Kördes {now:HH:mm}";
+                foreach(var a in missing)
+                {
+                    try{AppLauncher.Start(a);a.Status=$"Startades {now:HH:mm}";Write($"Håll igång: {a.Name} kördes inte och startades.");}
+                    catch(Exception ex){a.Status=$"Startfel {now:HH:mm}: {ex.Message}";Write($"Håll igång: {a.Name} kunde inte startas: 0x{ex.HResult:X8} {ex.Message}");}
+                }
+                if(manual && missing.Count==0)Write($"Håll igång: alla {active.Count} aktiva program körs.");
+            }
+            catch(Exception ex){Write("Håll igång: kunde inte läsa processlistan: "+ex.Message);}
+        }
+        watchGrid.Refresh();UpdateWatchStatus();
+    }
+    void UpdateWatchStatus()
+    {
+        if(!settings.WatchedApps.Any(a=>a.Enabled)){watchStatus.Text="Inga aktiva program i listan.";return;}
+        var next=watchSchedule.Next;
+        watchStatus.Text=$"Nästa kontroll {(next.Date==DateTimeOffset.Now.Date?"":next.ToString("d MMM "))}kl. {next:HH:mm}"+(watchSchedule.Last is {} last?$"  •  senaste kl. {last:HH:mm}":"");
     }
     static Button Button(string text,Action action) { var b=new Button { Text=text,AutoSize=true }; b.Click+=(_,_)=>action(); return b; }
     void HideToTray(){Hide();ShowInTaskbar=false;}
