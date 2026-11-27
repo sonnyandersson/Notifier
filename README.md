@@ -1,5 +1,13 @@
 # Windows Sound Notifier
 
+## Dela appen med en kollega
+
+`./scripts/package-colleague-kit.ps1` bygger, signerar och packar `artifacts/kollega/WindowsSoundNotifier-<version>.zip` (`-SkipBuild` använder befintlig signerad MSIX). Zip-filen innehåller MSIX-paketet, det publika certifikatet (`Notifier-certifikat.cer`, aldrig `.pfx`), `Installera.cmd`, `installera.ps1` och `LÄS MIG.txt` med installation och första inställningar. Mallarna finns i `packaging/kollega`.
+
+Kollegan packar upp och dubbelklickar på **Installera.cmd**. Första gången per dator frågar Windows om administratörsbehörighet; då importeras certifikatet till Betrodda personer på datorn, efter kontroll av tumavtrycket. Själva appen installeras sedan för den inloggade användaren utan administratör och startas. En ny version installeras på samma sätt, utan administratörsfråga, och inställningarna finns kvar. Certifikatet gäller till 2027-05-06; därefter behövs ett nytt certifikat och ett nytt administratörsgodkännande per dator.
+
+Verifierat: zip för 0.5.8.4 packades upp och `installera.ps1` kördes med Windows PowerShell 5.1 på utvecklingsdatorn (certifikatet redan betrott; appen installerad och redan igång, ingen extra instans startades). Ännu inte verifierat: steg 1 med administratörsfrågan på en dator som inte litar på certifikatet.
+
 ## Version 0.5.8 – felsök kameran
 
 Ny flik **Kamera** och menyvalet **Felsök kameran** i systemfältet, för när kameran inte startar i ett möte ("Kameran är inte tillgänglig – Stäng andra appar som använder kameran"). Felsökningen:

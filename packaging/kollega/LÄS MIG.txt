@@ -1,0 +1,39 @@
+WINDOWS SOUND NOTIFIER __VERSION__
+
+Ett litet program i systemfältet som:
+- spelar ett eget ljud i vald högtalare när utvalda program visar en Windows-avisering
+  (t.ex. Slack, Teams, Outlook), och kan påminna tills du kvitterar,
+- håller valda program igång (t.ex. startar Slack igen om det stängts),
+- felsöker kameran när den inte startar i ett möte.
+Allt körs lokalt på datorn. Appen gör inga nätverksanrop.
+
+
+INSTALLERA
+1. Packa upp hela zip-filen till en mapp (högerklicka > Extrahera alla).
+2. Dubbelklicka på Installera.cmd.
+   - Varnar Windows för en fil från internet: välj Kör ändå / Öppna.
+   - Första gången på datorn frågar Windows om administratörsbehörighet.
+     Svara Ja. Det låter Windows lita på appens certifikat (utgivare:
+     WindowsSoundNotifier.Local). Det behövs bara en gång per dator.
+3. Appen startar och syns som en blå högtalare i systemfältet
+   (klicka på pilen ^ nere till höger om den inte syns direkt).
+
+Uppdatera: dubbelklicka på Installera.cmd i den nya versionens mapp.
+Inställningarna finns kvar.
+
+Avinstallera: Inställningar > Appar > Installerade appar >
+Windows Sound Notifier > ... > Avinstallera.
+
+
+KOM IGÅNG
+1. Fliken Diagnostik: klicka Begär Windows-behörighet och tillåt att appen
+   läser aviseringar.
+2. Fliken Allmänt: välj högtalare (utan vald högtalare spelas inget ljud),
+   och kryssa i Starta med Windows om appen alltid ska vara igång.
+3. Fliken Program och regler: program dyker upp när de har visat en
+   avisering. Kryssa i Aktiv för dem som ska ge ljud, och Kvittens +
+   påminnelse för dem du inte vill missa.
+
+Kameran fungerar inte i ett möte? Högerklicka på högtalaren i systemfältet
+och välj Felsök kameran. Första gången frågar Windows om appen får använda
+kameran, för att kunna provöppna den. Inget stängs utan att du klickar.
