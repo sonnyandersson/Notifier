@@ -8,6 +8,10 @@ Kollegan packar upp och dubbelklickar på **Installera.cmd**. Första gången pe
 
 Verifierat: zip för 0.5.8.4 packades upp och `installera.ps1` kördes med Windows PowerShell 5.1 på utvecklingsdatorn (certifikatet redan betrott; appen installerad och redan igång, ingen extra instans startades). Ännu inte verifierat: steg 1 med administratörsfrågan på en dator som inte litar på certifikatet.
 
+## Version 0.5.8.5 – ljud efter uppdatering
+
+Ett medföljande ljud som valts med **Välj annan WAV…** eller **Välj WAV** sparades med full sökväg till paketets installationsmapp, vars namn innehåller versionen (t.ex. `WindowsSoundNotifier.Local_0.5.7.1_x64__…\sounds\…`). Windows tar bort den mappen vid uppdatering, så ljudet slutade fungera: "Ljudfel (ingen reservutgång): Could not find a part of the path …". Sådana sökvägar sparas nu som `sounds\<fil>.wav` och slås upp i den installerade versionens mapp; befintliga inställningar rättas när de läses in. Egna WAV-filer utanför paketet behåller full sökväg. 81 automatiska tester passerade (3 nya); installation av 0.5.8.5 lyckades och standardljudet, som pekade på 0.5.7.1-mappen, spelades i installerade appen.
+
 ## Version 0.5.8 – felsök kameran
 
 Ny flik **Kamera** och menyvalet **Felsök kameran** i systemfältet, för när kameran inte startar i ett möte ("Kameran är inte tillgänglig – Stäng andra appar som använder kameran"). Felsökningen:

@@ -87,6 +87,10 @@ Check(!schedule.Due(time.AddMinutes(51)) && schedule.Due(time.AddMinutes(52)),"N
 schedule.Reschedule(time.AddMinutes(10),20);Check(schedule.Next==time.AddMinutes(22),"Changed interval counts from latest check");
 schedule.Reschedule(time.AddMinutes(40),20);Check(schedule.Next==time.AddMinutes(40),"Shortened interval never schedules in the past");
 schedule.Checked(time.AddHours(8),50);Check(schedule.Next==time.AddHours(8).AddMinutes(50),"Check after sleep runs once, not as catch-up burst");
+Check(SoundPaths.Normalize(@"C:\Program Files\WindowsApps\WindowsSoundNotifier.Local_0.5.7.1_x64__k7k1x9jrznyrg\sounds\mixkit-elevator-tone-2863.wav")==@"sounds\mixkit-elevator-tone-2863.wav","Bundled sound in an old package folder stored relative to the app");
+Check(SoundPaths.Normalize(@"C:\Users\u\Music\egen.wav")==@"C:\Users\u\Music\egen.wav" && SoundPaths.Normalize(@"C:\Program Files\WindowsApps\Other.App_1.0_x64__x\sounds\a.wav").StartsWith(@"C:\") && SoundPaths.Normalize(@"sounds\a.wav")==@"sounds\a.wav" && SoundPaths.Normalize(null)=="","Own WAV files, other packages and relative paths unchanged");
+var oldPaths=new Settings{Sound=@"C:\Program Files\WindowsApps\WindowsSoundNotifier.Local_0.5.2.0_x64__k\sounds\b.wav",Rules=[new(){AppId="a",Sound=@"C:\Program Files\WindowsApps\WindowsSoundNotifier.Local_0.3.2.0_x64__k\sounds\c.wav"}]};
+oldPaths.Validate();Check(oldPaths.Sound==@"sounds\b.wav" && oldPaths.Rules[0].Sound==@"sounds\c.wav","Saved settings with old package paths repaired on load");
 var since=new DateTimeOffset(2026,11,27,14,3,0,TimeSpan.FromHours(1)).ToFileTime();
 var chromeUser=CameraCheck.InUse(@"C:#Program Files#Google#Chrome#Application#chrome.exe",true,since,0)!;
 Check(chromeUser.ExePath==@"C:\Program Files\Google\Chrome\Application\chrome.exe" && chromeUser.ProcessName=="chrome" && chromeUser.IsBrowser && !chromeUser.Packaged && chromeUser.Since.ToFileTime()==since,"Camera registry entry for an ordinary program read as path");

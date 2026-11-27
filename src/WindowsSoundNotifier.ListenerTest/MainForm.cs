@@ -128,7 +128,7 @@ internal sealed partial class MainForm : Form
             if(e.ColumnIndex==5)
             {
                 using var dialog = new OpenFileDialog { Filter="WAV|*.wav",CheckFileExists=true,InitialDirectory=SoundCatalog.Folder };
-                if(dialog.ShowDialog(this)==DialogResult.OK) { r.Sound=dialog.FileName; RefreshSoundChoices(); grid.Refresh(); Save(); }
+                if(dialog.ShowDialog(this)==DialogResult.OK) { r.Sound=SoundPaths.Normalize(dialog.FileName); RefreshSoundChoices(); grid.Refresh(); Save(); }
             }
             if(e.ColumnIndex==6) await Play(r.Sound.Length==0?settings.Sound:r.Sound,r.Volume,true);
         };
@@ -358,7 +358,7 @@ internal sealed partial class MainForm : Form
     void ChooseSound()
     {
         using var d=new OpenFileDialog{Filter="WAV|*.wav",CheckFileExists=true,InitialDirectory=SoundCatalog.Folder};
-        if(d.ShowDialog(this)==DialogResult.OK){settings.Sound=d.FileName;RefreshSoundChoices();Save();}
+        if(d.ShowDialog(this)==DialogResult.OK){settings.Sound=SoundPaths.Normalize(d.FileName);RefreshSoundChoices();Save();}
     }
     void RefreshDevices()
     {

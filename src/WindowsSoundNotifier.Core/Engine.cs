@@ -27,13 +27,13 @@ public sealed class Settings
     {
         if (Version != 1 || Rules == null || Rules.Any(r => r == null || string.IsNullOrWhiteSpace(r.AppId))) throw new InvalidDataException("Ogiltig inställningsversion eller regler.");
         if (Rules.Select(r => r.AppId).Distinct().Count() != Rules.Count) throw new InvalidDataException("Dubbla app-ID:n.");
-        DeviceId ??= ""; Sound ??= ""; Volume = Math.Clamp(Volume, 0, 100);
+        DeviceId ??= ""; Sound = SoundPaths.Normalize(Sound); Volume = Math.Clamp(Volume, 0, 100);
         if (AcknowledgementCorner is not ("BottomLeft" or "BottomRight" or "TopLeft" or "TopRight")) AcknowledgementCorner="BottomLeft";
         AcknowledgementScreen ??= "";
         Pending ??= [];
         foreach (var p in Pending) if (p != null) { p.Title ??= ""; p.Body ??= ""; p.Attribution ??= ""; p.Site ??= ""; p.Image ??= ""; }
         if (Pending.Any(p => p == null || string.IsNullOrWhiteSpace(p.Key) || string.IsNullOrWhiteSpace(p.AppId)) || Pending.Select(p => p.Key).Distinct().Count() != Pending.Count) throw new InvalidDataException("Ogiltiga kvittensposter.");
-        foreach (var r in Rules) { r.Volume = Math.Clamp(r.Volume, 0, 100); r.Sound ??= ""; }
+        foreach (var r in Rules) { r.Volume = Math.Clamp(r.Volume, 0, 100); r.Sound = SoundPaths.Normalize(r.Sound); }
         AppWatch.Validate(this);
     }
     public Rule Discover(Notice n)
@@ -42,6 +42,26 @@ public sealed class Settings
         if (rule != null) { rule.Name = n.Name; return rule; }
         rule = new() { AppId = n.AppId, Name = n.Name, Enabled = UnknownEnabled, Volume = Volume };
         Rules.Add(rule); return rule;
+    }
+}
+// Bundled sounds live in the package's install folder, whose name contains the version
+// (C:\Program Files\WindowsApps\WindowsSoundNotifier.Local_0.5.7.1_x64__...\sounds\x.wav). Windows removes that folder on
+// update, so such paths are stored relative to the app (sounds\x.wav) and resolved against the current install folder.
+public static class SoundPaths
+{
+    const string PackagePrefix = "WindowsSoundNotifier.Local_";
+    public static string Normalize(string? path)
+    {
+        path = (path ?? "").Trim();
+        if (!Path.IsPathRooted(path)) return path;
+        var folder = Path.GetDirectoryName(path);
+        var package = folder == null ? null : Path.GetDirectoryName(folder);
+        var apps = package == null ? null : Path.GetDirectoryName(package);
+        var bundled = folder != null && package != null && apps != null
+            && Path.GetFileName(folder).Equals("sounds", StringComparison.OrdinalIgnoreCase)
+            && Path.GetFileName(package).StartsWith(PackagePrefix, StringComparison.OrdinalIgnoreCase)
+            && Path.GetFileName(apps).Equals("WindowsApps", StringComparison.OrdinalIgnoreCase);
+        return bundled ? Path.Combine("sounds", Path.GetFileName(path)) : path;
     }
 }
 public sealed class SettingsStore(string path)
