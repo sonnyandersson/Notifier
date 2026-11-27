@@ -25,8 +25,7 @@ public static class CameraCheck
     static readonly string[] Separators = [" - ", " – ", " — "];
 
     public static bool IsBrowser(string processName) => Browsers.Contains(AppWatch.NormalizeProcessName(processName), StringComparer.OrdinalIgnoreCase);
-    // WebView2 (used by e.g. new Teams and Outlook) runs the same camera service as the browsers.
-    public static bool HasCaptureService(string processName) => IsBrowser(processName) || AppWatch.NormalizeProcessName(processName).Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase);
+    // Every Chromium-based program runs the camera in this process: browsers, WebView2 (new Teams, Outlook) and Electron apps (Slack, Claude, Discord, Zoom's web client).
     public static bool IsCaptureService(string? commandLine) => (commandLine ?? "").Contains("--utility-sub-type=video_capture.mojom.VideoCaptureService", StringComparison.OrdinalIgnoreCase);
     public static bool IsSystemProcess(string processName) => SystemProcesses.Contains(AppWatch.NormalizeProcessName(processName), StringComparer.OrdinalIgnoreCase);
 
@@ -35,6 +34,11 @@ public static class CameraCheck
         "chrome" => "Chrome", "msedge" => "Edge", "brave" => "Brave", "vivaldi" => "Vivaldi", "opera" => "Opera",
         "msedgewebview2" => "WebView2 (Teams, Outlook m.fl.)", var other => other
     };
+
+    // Name shown for a camera process: the browser's name, else the program's own description ("Slack"), else its process name.
+    public static string ServiceLabel(string processName, string? description) =>
+        IsBrowser(processName) || AppWatch.NormalizeProcessName(processName).Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) ? BrowserLabel(processName)
+        : string.IsNullOrWhiteSpace(description) ? AppWatch.NormalizeProcessName(processName) : description.Trim();
 
     // Registry entry under ConsentStore\webcam. LastUsedTimeStop is 0 while the app holds the camera.
     public static CameraUser? InUse(string keyName, bool nonPackaged, long start, long stop) =>
@@ -108,7 +112,7 @@ public static class CameraCheck
             if (registeredBrowsers.Count > 0) return new($"Kameran är upptagen. {Join(registeredBrowsers)} håller den men ingen flik visar det: starta om webbläsarnas kameraprocess.", true, false);
             return suspects > 0
                 ? new("Kameran är upptagen men ingen app anger att den använder den. Möjliga appar listas nedan: de har öppnat en kamera sedan de startade.", true, true)
-                : new("Kameran är upptagen men ingen app hittades. Starta om webbläsarnas kameraprocess, eller dra ur och sätt i kameran.", true, false);
+                : new("Kameran är upptagen men ingen app hittades. Starta om kameraprocesserna nedan, eller dra ur och sätt i kameran.", true, false);
         }
         if (opens)
         {
@@ -116,7 +120,7 @@ public static class CameraCheck
             var action = others.Count > 0 && tabs.Count > 0 ? "avsluta appen eller stäng fliken nedan" : others.Count > 0 ? "avsluta appen nedan" : "visa eller stäng fliken nedan";
             return using_.Count > 0
                 ? new($"Kameran används av {Join(using_)}. Ska kameran användas någon annanstans: {action}.", true, false)
-                : new("Kamerorna är lediga och ger bild, och ingen app eller flik använder dem. Säger webbläsaren ändå att kameran inte är tillgänglig: starta om webbläsarnas kameraprocess och klicka Försök igen i mötet. Kontrollera också att mötet har valt rätt kamera.", false, false);
+                : new("Kamerorna är lediga och ger bild, och ingen app eller flik använder dem. Startar kameran ändå inte i mötet, i webbläsaren eller i en app som Slack: starta om mötets kameraprocess nedan och försök igen i mötet. Kontrollera också att mötet har valt en ansluten kamera.", false, false);
         }
         if (others.Count > 0) return new($"{Join(others)} använder kameran. Avsluta appen om du inte använder kameran där.", true, false);
         if (tabs.Count > 0) return new($"En flik i {Join(tabs)} använder kameran.", false, false);

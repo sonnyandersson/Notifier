@@ -23,7 +23,7 @@ internal sealed partial class MainForm
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0, 6, 0, 0) };
         cameraRun = Button("Felsök kameran", () => _ = CheckCamera());
         buttons.Controls.Add(cameraRun);
-        buttons.Controls.Add(Button("Starta om webbläsarnas kameraprocess", () => _ = RestartCameraServices(null)));
+        buttons.Controls.Add(Button("Starta om kameraprocesserna", () => _ = RestartCameraServices(null)));
         buttons.Controls.Add(Button("Kamerainställningar i Windows", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:camera"))));
         top.Controls.Add(buttons); top.Controls.Add(cameraVerdict);
         cameraList.Controls.Add(new Label { Text = "Klicka Felsök kameran.", AutoSize = true });
@@ -94,10 +94,10 @@ internal sealed partial class MainForm
                 ("Visa flik", () => _ = Task.Run(() => CameraDoctor.ShowTab(tab))),
                 ("Stäng flik", () => _ = CloseTab(tab)));
 
-        Heading("Webbläsarnas kameraprocess");
-        if (report.Services.Count == 0) Line("Ingen körs. Den startar när en flik använder kameran.");
+        Heading("Kameraprocesser i webbläsare och appar");
+        if (report.Services.Count == 0) Line("Ingen körs. En startar när en flik eller app som Slack använder kameran.");
         foreach (var s in report.Services)
-            Line($"{s.Browser}   (process {s.Pid})", ("Starta om", () => _ = RestartCameraServices([s])));
+            Line($"{s.Name}   (process {s.Pid})", ("Starta om", () => _ = RestartCameraServices([s])));
 
         Heading("Kameror (provöppning)");
         if (report.Probes.Count == 0) Line("Ingen kamera hittades.");
@@ -148,17 +148,17 @@ internal sealed partial class MainForm
         await RecheckSoon();
     }
 
-    // Ending the browser's camera process frees the camera; the browser starts a new one when a tab asks for the camera.
+    // Ending a camera process frees the camera; the browser or app starts a new one when a tab or meeting asks for the camera.
     async Task RestartCameraServices(List<CameraDoctor.CaptureService>? only)
     {
         var services = only ?? await Task.Run(CameraDoctor.CurrentServices);
-        if (services.Count == 0) { MessageBox.Show(this, "Ingen webbläsare kör någon kameraprocess just nu.", "Kamera"); return; }
+        if (services.Count == 0) { MessageBox.Show(this, "Ingen webbläsare eller app kör någon kameraprocess just nu.", "Kamera"); return; }
         try
         {
             CameraDoctor.End(services.Select(s => s.Pid));
-            Write($"Kamera: kameraprocess omstartad i {string.Join(", ", services.Select(s => $"{s.Browser} ({s.Pid})"))}.");
+            Write($"Kamera: kameraprocess omstartad i {string.Join(", ", services.Select(s => $"{s.Name} ({s.Pid})"))}.");
             cameraVerdict.ForeColor = Color.FromArgb(21, 128, 61);
-            cameraVerdict.Text = "Kameraprocessen startades om. Klicka Försök igen i mötet.";
+            cameraVerdict.Text = "Kameraprocessen startades om. Försök igen i mötet.";
         }
         catch (Exception ex) { Write("Kamera: kameraprocessen kunde inte startas om: " + ex.Message); MessageBox.Show(this, ex.Message, "Kamera"); }
     }

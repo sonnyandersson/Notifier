@@ -13,14 +13,14 @@ namespace WindowsSoundNotifier.ListenerTest;
 // Finds what keeps the camera from starting. Reads only; closing anything is a separate, explicit action.
 // 1. Windows' camera log (the same source as Settings → Privacy → Camera, "Currently in use").
 // 2. Browser tabs whose accessible name carries Chromium's camera/microphone state.
-// 3. Browser camera processes (VideoCaptureService). Ending one frees the camera without closing tabs.
+// 3. Camera processes (VideoCaptureService) of browsers and Chromium/Electron apps such as Slack. Ending one frees the camera without closing tabs or the app.
 // 4. A short exclusive open of each camera shows whether it is actually busy.
 // 5. If it is busy and Windows names no app, processes that have loaded the camera driver proxy are listed as possible holders.
 internal static class CameraDoctor
 {
     public sealed record AppUse(CameraUser User, string Name, int[] Pids);
     public sealed record Suspect(string Name, int Pid);
-    public sealed record CaptureService(string Browser, int Pid);
+    public sealed record CaptureService(string Name, int Pid);
     public sealed record TabUse(string Browser, string Title, TabMedia Media, AutomationElement Tab, IntPtr Window);
     public sealed record CameraProbe(string Camera, ProbeResult Result, string Detail);
     public sealed record Report(List<AppUse> Apps, DateTimeOffset? LogLatest, List<TabUse> Tabs, int TabsRead, List<CaptureService> Services, List<Suspect> Suspects, List<CameraProbe> Probes, CameraVerdict Verdict);
@@ -111,9 +111,15 @@ internal static class CameraDoctor
         return (result, latest);
     }
 
+    // Any program may be Chromium-based, so every process's command line is read; the process name alone does not tell.
     static List<CaptureService> Services(List<Proc> procs) =>
-        procs.Where(p => CameraCheck.HasCaptureService(p.Name) && CameraCheck.IsCaptureService(CommandLine(p.Id)))
-             .Select(p => new CaptureService(CameraCheck.BrowserLabel(p.Name), p.Id)).ToList();
+        procs.Where(p => p.Id != Environment.ProcessId && !CameraCheck.IsSystemProcess(p.Name) && CameraCheck.IsCaptureService(CommandLine(p.Id)))
+             .Select(p => new CaptureService(CameraCheck.ServiceLabel(p.Name, Description(p.Path)), p.Id)).ToList();
+
+    static string? Description(string path)
+    {
+        try { return path.Length > 0 && File.Exists(path) ? FileVersionInfo.GetVersionInfo(path).FileDescription : null; } catch { return null; }
+    }
 
     static List<Suspect> Suspects(List<Proc> procs, List<CaptureService> services)
     {
