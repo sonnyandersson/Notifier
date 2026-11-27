@@ -97,7 +97,7 @@ internal sealed partial class MainForm
         Heading("Kameraprocesser i webbläsare och appar");
         if (report.Services.Count == 0) Line("Ingen körs. En startar när en flik eller app som Slack använder kameran.");
         foreach (var s in report.Services)
-            Line($"{s.Name}   (process {s.Pid})", ("Starta om", () => _ = RestartCameraServices([s])));
+            Line(s.App ? $"{s.Name}   (process {s.Pid})   – hjälper inte omstart: avsluta {s.Name} helt och starta igen" : $"{s.Name}   (process {s.Pid})", ("Starta om", () => _ = RestartCameraServices([s])));
 
         Heading("Kameror (provöppning)");
         if (report.Probes.Count == 0) Line("Ingen kamera hittades.");
@@ -158,7 +158,8 @@ internal sealed partial class MainForm
             CameraDoctor.End(services.Select(s => s.Pid));
             Write($"Kamera: kameraprocess omstartad i {string.Join(", ", services.Select(s => $"{s.Name} ({s.Pid})"))}.");
             cameraVerdict.ForeColor = Color.FromArgb(21, 128, 61);
-            cameraVerdict.Text = "Kameraprocessen startades om. Försök igen i mötet.";
+            var apps = services.Where(s => s.App).Select(s => s.Name).Distinct().ToList();
+            cameraVerdict.Text = "Kameraprocessen startades om. Försök igen i mötet." + (apps.Count > 0 ? $" Startar kameran ändå inte i {string.Join(", ", apps)}: avsluta appen helt (även i systemfältet) och starta den igen." : "");
         }
         catch (Exception ex) { Write("Kamera: kameraprocessen kunde inte startas om: " + ex.Message); MessageBox.Show(this, ex.Message, "Kamera"); }
     }

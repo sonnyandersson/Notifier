@@ -35,9 +35,14 @@ public static class CameraCheck
         "msedgewebview2" => "WebView2 (Teams, Outlook m.fl.)", var other => other
     };
 
+    // A camera process in an app of its own (Slack, Claude, Discord), not in a browser or the shared WebView2 runtime.
+    // Restarting only the camera process did not help in Slack; quitting and starting Slack did.
+    public static bool IsAppService(string processName) =>
+        !IsBrowser(processName) && !AppWatch.NormalizeProcessName(processName).Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase);
+
     // Name shown for a camera process: the browser's name, else the program's own description ("Slack"), else its process name.
     public static string ServiceLabel(string processName, string? description) =>
-        IsBrowser(processName) || AppWatch.NormalizeProcessName(processName).Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) ? BrowserLabel(processName)
+        !IsAppService(processName) ? BrowserLabel(processName)
         : string.IsNullOrWhiteSpace(description) ? AppWatch.NormalizeProcessName(processName) : description.Trim();
 
     // Registry entry under ConsentStore\webcam. LastUsedTimeStop is 0 while the app holds the camera.
@@ -120,7 +125,7 @@ public static class CameraCheck
             var action = others.Count > 0 && tabs.Count > 0 ? "avsluta appen eller stäng fliken nedan" : others.Count > 0 ? "avsluta appen nedan" : "visa eller stäng fliken nedan";
             return using_.Count > 0
                 ? new($"Kameran används av {Join(using_)}. Ska kameran användas någon annanstans: {action}.", true, false)
-                : new("Kamerorna är lediga och ger bild, och ingen app eller flik använder dem. Startar kameran ändå inte i mötet, i webbläsaren eller i en app som Slack: starta om mötets kameraprocess nedan och försök igen i mötet. Kontrollera också att mötet har valt en ansluten kamera.", false, false);
+                : new("Kamerorna är lediga och ger bild, och ingen app eller flik använder dem. Startar kameran ändå inte i mötet: i en app som Slack, avsluta appen helt (även i systemfältet) och starta den igen; i webbläsaren, starta om dess kameraprocess nedan och försök igen. Kontrollera också att mötet har valt en ansluten kamera.", false, false);
         }
         if (others.Count > 0) return new($"{Join(others)} använder kameran. Avsluta appen om du inte använder kameran där.", true, false);
         if (tabs.Count > 0) return new($"En flik i {Join(tabs)} använder kameran.", false, false);

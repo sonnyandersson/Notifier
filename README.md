@@ -8,6 +8,10 @@ Kollegan packar upp och dubbelklickar på **Installera.cmd**. Första gången pe
 
 Verifierat: zip för 0.5.8.4 packades upp och `installera.ps1` kördes med Windows PowerShell 5.1 på utvecklingsdatorn (certifikatet redan betrott; appen installerad och redan igång, ingen extra instans startades). Ännu inte verifierat: steg 1 med administratörsfrågan på en dator som inte litar på certifikatet.
 
+## Version 0.5.8.7 – tips om att starta om appen
+
+Att starta om Slacks kameraprocess räckte inte: Slack startade en ny, men kameran fungerade ändå inte. Först när Slack avslutades och startades igen fungerade kameran direkt. Raden för en apps kameraprocess (inte webbläsare eller WebView2) säger nu "hjälper inte omstart: avsluta Slack helt och starta igen", och efter **Starta om** upprepas tipset för de appar som berördes. När kamerorna är lediga och ger bild säger slutsatsen: i en app som Slack, avsluta appen helt (även i systemfältet) och starta den igen; i webbläsaren, starta om dess kameraprocess. Notifier startar inte om appen själv. 83 automatiska tester passerade (1 nytt); bygge, signering och installation av 0.5.8.7 lyckades.
+
 ## Version 0.5.8.6 – kameraprocessen i Slack och andra appar
 
 Kamera-fliken visade bara kameraprocessen (VideoCaptureService) i webbläsare och WebView2. Electron-appar som Slack, Claude, Discord och Zoom kör kameran i en likadan process, och den kan hänga sig på samma sätt. Felsökningen läser nu kommandoraden för alla processer, utom Windows egna, och visar varje kameraprocess under **Kameraprocesser i webbläsare och appar** med appens namn och **Starta om**. Knappen heter nu **Starta om kameraprocesserna**. När kamerorna är lediga och ger bild hänvisar slutsatsen till mötets kameraprocess, i webbläsaren eller i en app som Slack, och till att mötet ska ha valt en ansluten kamera.
