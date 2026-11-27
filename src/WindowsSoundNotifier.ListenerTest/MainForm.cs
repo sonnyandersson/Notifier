@@ -6,7 +6,7 @@ using WindowsSoundNotifier.Core;
 
 namespace WindowsSoundNotifier.ListenerTest;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     readonly SettingsStore store;
     readonly Settings settings;
@@ -65,7 +65,7 @@ internal sealed class MainForm : Form
         Icon=appIcon;
         var tabs = new TabControl { Dock=DockStyle.Fill };
         var general = new TabPage("Allmänt"); var rules = new TabPage("Program och regler"); var diagnostic = new TabPage("Diagnostik");
-        tabs.TabPages.AddRange([general,rules,BuildWatchTab(),diagnostic]); Controls.Add(tabs);
+        tabs.TabPages.AddRange([general,rules,BuildWatchTab(),BuildCameraTab(),diagnostic]); Controls.Add(tabs);
         var flow = new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown, WrapContents=false, AutoScroll=true, Padding=new(15) };
         general.Controls.Add(flow);
         flow.Controls.Add(enabled); flow.Controls.Add(startup); flow.Controls.Add(new Label { Text="Ljudutgång (ingen reservutgång används)", AutoSize=true }); flow.Controls.Add(devices); flow.Controls.Add(deviceStatus);
@@ -135,6 +135,7 @@ internal sealed class MainForm : Form
         var menu=new ContextMenuStrip();
         menu.Items.Add("Inställningar",null,(_,_)=>ShowSettings());
         pendingMenu=new ToolStripMenuItem("Aviseringar att kvittera",null,(_,_)=>acknowledgements.Render(settings.Pending,true));menu.Items.Add(pendingMenu);
+        menu.Items.Add("Felsök kameran",null,(_,_)=>ShowCameraCheck());
         pause=new ToolStripMenuItem("Pausa ljud",null,(_,_)=>Toggle()); menu.Items.Add(pause);
         menu.Items.Add("Avsluta",null,(_,_)=>{exiting=true; Close();});
         tray=new NotifyIcon { Icon=appIcon,Text="Windows Sound Notifier",Visible=true,ContextMenuStrip=menu };
@@ -216,7 +217,7 @@ internal sealed class MainForm : Form
         tabs.Padding=new(24,12);tabs.Font=new Font("Segoe UI",10);tabs.DrawMode=TabDrawMode.OwnerDrawFixed;
         tabs.DrawItem+=(_,e)=>{var selected=e.Index==tabs.SelectedIndex;using var brush=new SolidBrush(selected?Color.White:Appearance.Canvas);e.Graphics.FillRectangle(brush,e.Bounds);TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,e.Bounds,selected?Appearance.Accent:Appearance.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);if(selected){using var pen=new Pen(Appearance.Accent,3);e.Graphics.DrawLine(pen,e.Bounds.Left+12,e.Bounds.Bottom-2,e.Bounds.Right-12,e.Bounds.Bottom-2);}};
         foreach(TabPage page in tabs.TabPages){page.BackColor=Appearance.Canvas;page.Padding=new(10);}
-        rules.Padding=new(22);diagnostic.Padding=new(22);tabs.TabPages[2].Padding=new(22);
+        rules.Padding=new(22);diagnostic.Padding=new(22);tabs.TabPages[2].Padding=new(22);tabs.TabPages[3].Padding=new(22);
         Appearance.Style(this);
         Appearance.Primary((System.Windows.Forms.Button)original[12]);
         var heading=new Panel{Dock=DockStyle.Top,Height=88,BackColor=Color.White,Padding=new(28,16,28,12)};

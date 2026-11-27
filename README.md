@@ -1,5 +1,25 @@
 # Windows Sound Notifier
 
+## Version 0.5.8 – felsök kameran
+
+Ny flik **Kamera** och menyvalet **Felsök kameran** i systemfältet, för när kameran inte startar i ett möte ("Kameran är inte tillgänglig – Stäng andra appar som använder kameran"). Felsökningen:
+
+- läser vilka appar Windows anger använder kameran just nu (samma källa som Inställningar → Sekretess → Kamera, "Används för närvarande") och erbjuder **Avsluta**. Windows kameralogg uppdateras inte alltid; på utvecklingsdatorn (Windows 11 25H2, build 26200.9974) är senaste posten från 6 november. Fliken visar därför loggens senaste registrering och säger till när en flik använder kameran men loggen saknar webbläsaren;
+- läser flikarna i Chrome, Edge och Brave via UI Automation och visar flikar som använder kamera eller mikrofon, med **Visa flik** och **Stäng flik**. Chrome visar inte flikens stängknapp för UI Automation, så Ctrl+W skickas, men först när rätt flik är vald och webbläsarfönstret ligger i förgrunden;
+- visar webbläsarnas kameraprocess (VideoCaptureService, även WebView2 som används av t.ex. nya Teams) med **Starta om**. Det frigör kameran utan att stänga flikar; webbläsaren startar en ny process när en flik ber om kameran;
+- provöppnar varje kamera kort med exklusiv åtkomst (kameralampan tänds) och väntar upp till 5 sekunder på en bild. En kamera som används av en annan app kan godta öppningen och starta utan att ge bild (förhandsvisningen i Windows Inställningar blir grå); den visas då som upptagen. Virtuella kameror, t.ex. en telefon via Länk till Windows, provöppnas inte;
+- listar möjliga appar när en kamera inte går att öppna och varken Windows eller någon flik anger vem som använder den: processer som har laddat Windows kameraproxy (mfksproxy.dll) och alltså har öppnat en kamera sedan de startade. Windows kameralogg missar ibland appar.
+
+Inget stängs utan klick och bekräftelse. Flikrubriker visas i fliken men skrivs aldrig till loggen; loggen får appnamn, antal flikar och kamerornas status.
+
+Bakgrund: den 27 november gick kameran inte att starta i Google Meet i Chrome. Ingen app höll kameran enligt Windows och båda kamerorna gick att öppna. Chromes kameraprocess hade körts sedan den 11 november och hade hängt sig. När den avslutades startade Chrome en ny, och kameran startade efter Försök igen i Meet.
+
+Paketet deklarerar nu kameraåtkomst (`webcam`). Första provöppningen ger Windows fråga "Vill du ge Windows Sound Notifier tillgång till din kamera?"; provöppningen väntar då upp till två minuter på svaret. Vid Nej provöppnas inget. Läsningen av flikar kräver WPF-delen av .NET (UI Automation), så MSIX-paketet växte från 58 till 80 MB.
+
+Paketets ikoner (aktivitetsfält, Start) ritas nu som systemfältets högtalarikon på genomskinlig bakgrund, i stället för en vit cirkel på blå ruta. Introtexten och slutsatsen på Kamera-fliken följer flikens bredd.
+
+78 automatiska tester passerade (18 nya); bygge, signering och installation av 0.5.8.4 lyckades. Verifierat i installerade appen med Google Meet i Chrome på HP Display Camera: fliken visades som "använder kameran" (Chromes flikstatus "Kameran och mikrofonen spelar in"), 151 flikar och Chromes kameraprocess lästes, HP Display Camera visades som upptagen (startar men ger ingen bild), FHD Camera som ledig, och slutsatsen blev "Kameran är upptagen. En flik i Chrome använder den". Windows fråga om kameraåtkomst besvarades med Ja. Ännu inte verifierat: knapparna Visa flik, Stäng flik, Avsluta och Starta om i appen.
+
 ## Version 0.5.7 – håll program igång
 
 Ny flik **Håll igång** med en lista över program som alltid ska vara igång, t.ex. Slack. Notifier kontrollerar listan var 50:e minut (valbart 5–1440 minuter, första kontrollen 2 minuter efter start) och startar det program som inte körs. **Lägg till öppet program…** visar program med öppet fönster, **Lägg till programfil…** tar en .exe och **Kontrollera nu** kör kontrollen direkt. Ett program räknas som igång om en process med samma namn körs, även om det bara ligger i systemfältet. Store-appar (som Slack) startas med sitt app-ID via Windows aktiveringstjänst, och vanliga program lämnas över till Windows skal (explorer). Därmed körs de utanför Notifiers MSIX-paket, så de skriver inte i paketets privata AppData och avslutas inte när Notifier uppdateras. Startade och misslyckade starter loggas under Diagnostik. Efter viloläge görs en kontroll, inte flera i följd. 60 automatiska tester passerade; bygge, signering och installation av 0.5.7.1 lyckades. Verifierat i installerade appen: Slack lades till via väljaren (förvalt, startas via `91750D7E.Slack_8she8kybcnzg4!Slack`) och kontrollen visade "Kördes". Inifrån Notifiers paket verifierat att en Store-app (Kalkylatorn) startas i sitt eget paket och att ett vanligt program (charmap) startas utan paket via explorer. Omstart av en stängd Slack i den installerade appen är ännu inte manuellt verifierad.

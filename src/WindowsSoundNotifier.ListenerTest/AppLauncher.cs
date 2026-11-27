@@ -81,19 +81,19 @@ internal static class AppLauncher
         finally { CloseHandle(handle); }
     }
 
-    static string DisplayName(string path, string fallback)
+    internal static string DisplayName(string path, string fallback)
     {
         try { var d = FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim(); if (!string.IsNullOrEmpty(d)) return d; } catch { }
         return fallback;
     }
 
-    const uint ProcessQueryLimitedInformation = 0x1000;
-    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    internal const uint ProcessQueryLimitedInformation = 0x1000;
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder? id);
 
-    static string ImagePath(IntPtr handle)
+    internal static string ImagePath(IntPtr handle)
     {
         var size = 1024; var text = new StringBuilder(size);
         return QueryFullProcessImageName(handle, 0, text, ref size) ? text.ToString() : "";

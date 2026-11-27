@@ -7,6 +7,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- UI Automation (System.Windows.Automation), used to read browser tabs, ships with the WPF part of the desktop runtime.
+         Referenced without UseWPF so WinForms' implicit usings (System.IO etc.) stay unchanged. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Content Include="../../sounds/*.wav" Link="sounds/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../WindowsSoundNotifier.Core/WindowsSoundNotifier.Core.csproj" />
     <PackageReference Include="NAudio" Version="2.2.1" />
