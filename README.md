@@ -8,6 +8,22 @@ Kollegan packar upp och dubbelklickar på **Installera.cmd**. Första gången pe
 
 Verifierat: zip för 0.5.8.4 packades upp och `installera.ps1` kördes med Windows PowerShell 5.1 på utvecklingsdatorn (certifikatet redan betrott; appen installerad och redan igång, ingen extra instans startades). Ännu inte verifierat: steg 1 med administratörsfrågan på en dator som inte litar på certifikatet.
 
+## Version 0.5.9.0 – öppna appen från kvittenskortet
+
+Varje kvittenskort har nu knappen **↗ Öppna <app>** bredvid **Kvittera**. Den tar fram appen som aviseringen kom från: appens senast använda synliga fönster får fokus (och återställs om det är minimerat). Saknas ett synligt fönster, till exempel när Slack bara ligger i systemfältet, aktiveras appen via Windows. Fönstret hittas via appens ID för paketerade appar (Slack, Claude, ChatGPT, Telefonlänk) och via processen för Chrome och Edge. En webbläsaravisering utan öppet webbläsarfönster öppnar webbplatsen. Kortet kvitteras inte av att appen öppnas. Windows tillåter inte att man öppnar själva aviseringen (rätt kanal eller flik), bara appen. Resultatet skrivs i loggen under Diagnostik.
+
+## Version 0.5.8.9 – reservhögtalare utan docka
+
+Utan docka saknas standardhögtalaren (skärmen), och då hördes inga aviseringar alls. Under **Standardhögtalare** finns nu **Reservhögtalare – när standardhögtalaren saknas, t.ex. utan docka**, till exempel datorns egna högtalare. Ansluten standardhögtalare används alltid, även om reservhögtalaren också är ansluten. Saknas den spelas aviseringar i reservhögtalaren. Saknas båda, eller är reserven **Ingen**, spelas inget ljud, och aldrig i en annan högtalare. Reservhögtalaren sparas också med namn och hittas igen med nytt ID. Statusraden säger vilken som används, och loggen skriver "(reserv)" efter ljud som spelats där. Standard är **Ingen**, så tidigare inställningar beter sig som förut tills en reserv väljs. 93 automatiska tester passerade (5 nya).
+
+## Version 0.5.8.8 – standardhögtalaren väljs igen efter dockning
+
+Efter att datorn kopplats från dockan och anslutits igen valdes fel högtalare, och aviseringsljudet hördes inte längre i högtalaren. Orsak: Windows skapar en ljudutgång ("HD Audio Driver for Display Audio") per port i dockan/grafikkortet, inte per skärm. Notifier sparade bara utgångens ID. När skärmarna kom tillbaka på andra portar pekade det sparade ID:t på en annan skärm (här DELL U3223QE), medan HP M24 hade fått ett nytt ID.
+
+Den valda högtalaren heter nu **Standardhögtalare** och sparas även med namn. Var tionde sekund och före varje ljud söker Notifier den bland anslutna utgångar efter namn (instansnumret som "4-" ignoreras). Har den fått ett nytt ID används och sparas det, och loggen visar "hittades igen med nytt ID". Används det sparade ID:t nu av en annan skärm spelas inget ljud där. Medan standardhögtalaren är frånkopplad visas den i listan som "inte ansluten", och inget aviseringsljud spelas (reservhögtalare finns från 0.5.8.9). Listan uppdateras automatiskt när utgångar kommer och går, och en statusrad under listan visar om högtalaren är ansluten.
+
+Inställningar från tidigare versioner har bara ID: det sparade ID:t tolkas som standardhögtalaren, så välj rätt högtalare en gång efter uppdateringen om fel högtalare redan är vald. 88 automatiska tester passerade (5 nya).
+
 ## Version 0.5.8.7 – tips om att starta om appen
 
 Att starta om Slacks kameraprocess räckte inte: Slack startade en ny, men kameran fungerade ändå inte. Först när Slack avslutades och startades igen fungerade kameran direkt. Raden för en apps kameraprocess (inte webbläsare eller WebView2) säger nu "hjälper inte omstart: avsluta Slack helt och starta igen", och efter **Starta om** upprepas tipset för de appar som berördes. När kamerorna är lediga och ger bild säger slutsatsen: i en app som Slack, avsluta appen helt (även i systemfältet) och starta den igen; i webbläsaren, starta om dess kameraprocess. Notifier startar inte om appen själv. 83 automatiska tester passerade (1 nytt); bygge, signering och installation av 0.5.8.7 lyckades.

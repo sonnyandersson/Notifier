@@ -2,9 +2,10 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 namespace WindowsSoundNotifier.ListenerTest;
-internal sealed record Endpoint(string Id, string Name)
+// Missing: the saved speaker while it is disconnected, shown so the choice is not lost.
+internal sealed record Endpoint(string Id, string Name, bool Missing = false)
 {
-    public override string ToString() => Name;
+    public override string ToString() => Missing ? Name + " – inte ansluten" : Name;
 }
 internal static class AudioService
 {

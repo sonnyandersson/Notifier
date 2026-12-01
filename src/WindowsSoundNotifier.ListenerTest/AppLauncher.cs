@@ -31,6 +31,64 @@ internal static class AppLauncher
         using var shell = Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + app.Launch + "\"") { UseShellExecute = false });
     }
 
+    // Brings the app behind a notification to the front: its most recently used visible window (restored if minimized),
+    // otherwise activates it through Windows (e.g. Slack hidden in the tray). Notifier is in the foreground when its card
+    // is clicked, so Windows lets it hand the focus over. Returns what was done, for the log.
+    public static string Focus(string appId, string site)
+    {
+        var window = Window(appId);
+        if (window != IntPtr.Zero)
+        {
+            if (IsIconic(window)) ShowWindow(window, 9 /* SW_RESTORE */);
+            SetForegroundWindow(window);
+            return "fönstret fick fokus";
+        }
+        if (AppWatch.IsAppId(appId)) { Start(new WatchedApp { Launch = appId }); return "appen aktiverades"; }
+        // Browser notification without an open browser window: open the site; other unpackaged apps through the Start menu entry.
+        var target = Uri.TryCreate(site, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? site : "shell:AppsFolder\\" + appId;
+        using var shell = Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + target + "\"") { UseShellExecute = false });
+        return "appen startades";
+    }
+
+    static IntPtr Window(string appId)
+    {
+        var packaged = AppWatch.IsAppId(appId);
+        // Unpackaged senders use short IDs: Chrome's notifications come from "Chrome", Edge's from "MSEdge".
+        var process = appId.StartsWith("Chrome", StringComparison.OrdinalIgnoreCase) ? "chrome" : appId.StartsWith("MSEdge", StringComparison.OrdinalIgnoreCase) ? "msedge" : appId;
+        var ids = new Dictionary<uint, bool>();
+        var found = IntPtr.Zero;
+        // EnumWindows walks top-level windows in z-order, so the first match is the one used most recently.
+        EnumWindows((window, _) =>
+        {
+            if (!IsWindowVisible(window) || GetWindow(window, 4 /* GW_OWNER */) != IntPtr.Zero || GetWindowTextLength(window) == 0) return true;
+            GetWindowThreadProcessId(window, out var pid);
+            if (!ids.TryGetValue(pid, out var match)) ids[pid] = match = Matches(pid, packaged, appId, process);
+            if (!match) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static bool Matches(uint pid, bool packaged, string appId, string process)
+    {
+        if (pid == Environment.ProcessId) return false;
+        if (!packaged) { try { using var p = Process.GetProcessById((int)pid); return p.ProcessName.Equals(process, StringComparison.OrdinalIgnoreCase); } catch { return false; } }
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, (int)pid);
+        if (handle == IntPtr.Zero) return false;
+        try { return AppId(handle).Equals(appId, StringComparison.OrdinalIgnoreCase); }
+        finally { CloseHandle(handle); }
+    }
+
+    delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+
     public static HashSet<string> RunningProcessNames()
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

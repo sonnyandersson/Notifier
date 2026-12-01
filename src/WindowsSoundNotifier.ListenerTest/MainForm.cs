@@ -16,6 +16,8 @@ internal sealed partial class MainForm : Form
     readonly Label status = new() { AutoSize=true, Text="Startar…" };
     readonly Label deviceStatus = new() { AutoSize=true };
     readonly ComboBox devices = new() { Width=600, DropDownStyle=ComboBoxStyle.DropDownList };
+    readonly ComboBox fallbackDevices = new() { Width=600, DropDownStyle=ComboBoxStyle.DropDownList };
+    static readonly Endpoint NoFallback = new("","Ingen – tyst när standardhögtalaren saknas");
     readonly ComboBox sound = new() { Width=500, DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Label",ValueMember="Value" };
     readonly DataGridViewComboBoxColumn ruleSounds = new() { DataPropertyName="Sound",HeaderText="Ljudsignal",FillWeight=110,DisplayMember="Label",ValueMember="Value",DisplayStyle=DataGridViewComboBoxDisplayStyle.DropDownButton };
     readonly NumericUpDown volume = new() { Minimum=0, Maximum=100, Width=80 };
@@ -41,7 +43,7 @@ internal sealed partial class MainForm : Form
     UserNotificationListener? listener;
     HashSet<string> current = [];
     bool initializing=true, busy, subscribed, exiting, playing, startupBusy;
-    string lastAccess="", lastDevice="";
+    string lastAccess="", lastDevice="", deviceList="";
     DateTimeOffset lastSound = DateTimeOffset.MinValue;
     CancellationTokenSource? soundCancellation;
     string? soundingNotice;
@@ -56,7 +58,7 @@ internal sealed partial class MainForm : Form
     {
         store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsSoundNotifier","settings.json"));
         settings = store.Load();
-        acknowledgements=new AcknowledgementForm(Acknowledge);
+        acknowledgements=new AcknowledgementForm(Acknowledge,OpenSender);
         acknowledgements.SetPlacement(settings.AcknowledgementCorner,settings.AcknowledgementScreen);
         rows = new(settings.Rules);
         watched = new(settings.WatchedApps);
@@ -145,7 +147,8 @@ internal sealed partial class MainForm : Form
         unknown.CheckedChanged += (_,_)=> {settings.UnknownEnabled=unknown.Checked; Save();};
         volume.ValueChanged += (_,_)=> {settings.Volume=(int)volume.Value; Save();};
         sound.SelectedIndexChanged += (_,_)=> {if(!initializing && sound.SelectedItem is SoundChoice choice){settings.Sound=choice.Value;Save();}};
-        devices.SelectedIndexChanged += (_,_)=> { if(!initializing && devices.SelectedItem is Endpoint d) { settings.DeviceId=d.Id; Save(); CheckDevice(); } };
+        devices.SelectedIndexChanged += (_,_)=> { if(!initializing && devices.SelectedItem is Endpoint { Missing:false } d) { settings.DeviceId=d.Id; settings.DeviceName=d.Name; Save(); Write($"Standardhögtalare: {d.Name} [{d.Id}]"); BeginInvoke(()=>CheckDevice()); } };
+        fallbackDevices.SelectedIndexChanged += (_,_)=> { if(!initializing && fallbackDevices.SelectedItem is Endpoint { Missing:false } d) { settings.FallbackDeviceId=d.Id; settings.FallbackDeviceName=d.Id.Length==0?"":d.Name; Save(); Write(d.Id.Length==0?"Ingen reservhögtalare.":$"Reservhögtalare: {d.Name} [{d.Id}]"); BeginInvoke(()=>CheckDevice()); } };
         startup.CheckedChanged += async (_,_)=>await ChangeStartup();
         timer.Tick += async (_,_)=>await Sync(); deviceTimer.Tick += (_,_)=>CheckDevice();
         reminderTimer.Tick+=async (_,_)=>await Remind();
@@ -153,7 +156,7 @@ internal sealed partial class MainForm : Form
         watchTimer.Tick+=(_,_)=>{if(watchSchedule.Due(DateTimeOffset.Now))CheckWatched(false);};
         Shown += async (_,_)=>
         {
-            RefreshDevices(); initializing=false; UpdateTray();
+            initializing=false; RefreshDevices(); UpdateTray();
             if(store.Warning!=null) Write(store.Warning);
             try { Write("Paket: "+Package.Current.Id.FullName); } catch(Exception ex) {Write(ex.Message);}
             await RefreshStartup(); await StartListener(false); deviceTimer.Start();
@@ -174,12 +177,12 @@ internal sealed partial class MainForm : Form
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Padding=new(22),BackColor=Appearance.Canvas};general.Controls.Add(scroll);
         var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,RowCount=1,BackColor=Appearance.Canvas};
         layout.ColumnStyles.Add(new(SizeType.Percent,58));layout.ColumnStyles.Add(new(SizeType.Percent,42));scroll.Controls.Add(layout);
-        original[2].Text="Högtalare";original[6].Text="Volym (%)";original[8].Text="Ljudsignal";
-        original[4].Visible=false;
+        original[2].Text="Standardhögtalare";original[6].Text="Volym (%)";original[8].Text="Ljudsignal";
+        deviceStatus.ForeColor=Appearance.Muted;
         original[11].Dispose();
         var actions=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=Padding.Empty};
         original[10].Text="Egen WAV…";original[12].Text="▶  Testa ljud";actions.Controls.Add(original[10]);actions.Controls.Add(original[12]);
-        var audio=Appearance.Card("Ljud && högtalare","Aviseringar i högtalaren. Övrigt ljud i headsetet.",new[]{original[2],original[3],original[5],original[6],original[7],original[8],original[9],actions});
+        var audio=Appearance.Card("Ljud && högtalare","Aviseringar i högtalaren. Övrigt ljud i headsetet.",new Control[]{original[2],original[3],new Label{Text="Reservhögtalare – när standardhögtalaren saknas, t.ex. utan docka",AutoSize=true},fallbackDevices,original[4],original[5],original[6],original[7],original[8],original[9],actions});
         var behavior=Appearance.Card("Din notifierare","Inställningarna sparas automatiskt.",new[]{original[0],original[1],original[13]});
         var placement=Appearance.Card("Kvittensaviseringar","Visas överst, tills du kvitterar.",original.Skip(15).Take(2));
         original[14].Dispose();
@@ -360,23 +363,45 @@ internal sealed partial class MainForm : Form
         using var d=new OpenFileDialog{Filter="WAV|*.wav",CheckFileExists=true,InitialDirectory=SoundCatalog.Folder};
         if(d.ShowDialog(this)==DialogResult.OK){settings.Sound=SoundPaths.Normalize(d.FileName);RefreshSoundChoices();Save();}
     }
-    void RefreshDevices()
-    {
-        var previous=initializing; initializing=true;
-        try {devices.Items.Clear();foreach(var d in AudioService.Devices()){devices.Items.Add(d);if(d.Id==settings.DeviceId)devices.SelectedItem=d;}CheckDevice();}
-        catch(Exception ex){Write("Ljudenhetsfel: "+ex.Message);}
-        finally{initializing=previous;}
-    }
-    void CheckDevice()
+    void RefreshDevices() { deviceList=""; CheckDevice(); }
+    // Runs every 10 s and before each sound: finds the standard and reserve speakers again by name when the dock gave
+    // them new IDs, and never plays on another speaker that now has a saved ID. Standard when connected, else reserve.
+    SpeakerChoice? CheckDevice()
     {
         try
         {
-            var d=AudioService.Devices().FirstOrDefault(d=>d.Id==settings.DeviceId);
-            var message=d==null?"Vald ljudutgång saknas. Ingen reservuppspelning.":$"Vald: {d.Name} [{d.Id}]";
-            deviceStatus.Text=message;
-            if(message!=lastDevice){Write(message);lastDevice=message;}
+            var active=AudioService.Devices();
+            var before=(settings.DeviceId,settings.DeviceName,settings.FallbackDeviceId,settings.FallbackDeviceName);
+            var choice=Speakers.Choose(settings,active.Select(d=>new AudioEndpoint(d.Id,d.Name)));
+            if(choice.Standard!=null && choice.Standard.Id!=before.DeviceId && before.DeviceId.Length>0)Write($"Standardhögtalaren {choice.Standard.Name} hittades igen med nytt ID [{choice.Standard.Id}] (tidigare [{before.DeviceId}]).");
+            if(choice.Fallback!=null && choice.Fallback.Id!=before.FallbackDeviceId && before.FallbackDeviceId.Length>0)Write($"Reservhögtalaren {choice.Fallback.Name} hittades igen med nytt ID [{choice.Fallback.Id}] (tidigare [{before.FallbackDeviceId}]).");
+            if(before!=(settings.DeviceId,settings.DeviceName,settings.FallbackDeviceId,settings.FallbackDeviceName))Save();
+            var list=string.Join("\n",active.Select(d=>d.Id+"|"+d.Name))+"\n"+(choice.Standard?.Id??"saknas:"+settings.DeviceName)+"\n"+(choice.Fallback?.Id??"saknas:"+settings.FallbackDeviceName);
+            if(list!=deviceList)
+            {
+                deviceList=list;
+                var previous=initializing;initializing=true;
+                try{Fill(devices,active,null,choice.Standard,settings.DeviceId,settings.DeviceName);Fill(fallbackDevices,active,NoFallback,choice.Fallback,settings.FallbackDeviceId,settings.FallbackDeviceName);}
+                finally{initializing=previous;}
+            }
+            var standardMissing=settings.DeviceName.Length>0?"Standardhögtalaren är inte ansluten":"Ingen standardhögtalare vald";
+            deviceStatus.Text=choice.Standard!=null?"Standardhögtalaren är ansluten. Båda högtalarna väljs automatiskt igen när de ansluts."
+                :choice.UsingFallback?standardMissing+" – aviseringar spelas i reservhögtalaren."
+                :settings.FallbackDeviceName.Length>0?"Varken standard- eller reservhögtalaren är ansluten – inget aviseringsljud spelas."
+                :standardMissing+" – inget aviseringsljud spelas. Välj en reservhögtalare för att höra aviseringar ändå.";
+            var log=choice.Use is {} use?$"{(choice.UsingFallback?"Reservhögtalare används":"Vald")}: {use.Name} [{use.Id}]":"Ingen standard- eller reservhögtalare ansluten. Inget ljud.";
+            if(log!=lastDevice){Write(log);lastDevice=log;}
+            return choice;
         }
-        catch(Exception ex){deviceStatus.Text="Kunde inte läsa ljudutgång: "+ex.Message;}
+        catch(Exception ex){deviceStatus.Text="Kunde inte läsa ljudutgång: "+ex.Message;return null;}
+        void Fill(ComboBox box,List<Endpoint> active,Endpoint? none,AudioEndpoint? found,string id,string name)
+        {
+            box.Items.Clear();
+            if(none!=null)box.Items.Add(none);
+            foreach(var d in active)box.Items.Add(d);
+            if(found==null && name.Length>0)box.Items.Add(new Endpoint(id,name,true));
+            box.SelectedItem=box.Items.Cast<Endpoint>().FirstOrDefault(d=>found!=null?!d.Missing && d.Id==found.Id:name.Length>0?d.Missing:d==none);
+        }
     }
     async Task Play(string file,int level,bool test=false,string? noticeKey=null,DateTimeOffset? deadline=null)
     {
@@ -386,8 +411,8 @@ internal sealed partial class MainForm : Form
         using var cancellation=new CancellationTokenSource();
         soundCancellation=cancellation;soundingNotice=noticeKey;
         if(deadline.HasValue)cancellation.CancelAfter(deadline.Value>DateTimeOffset.UtcNow?deadline.Value-DateTimeOffset.UtcNow:TimeSpan.Zero);
-        try{await AudioService.Play(settings.DeviceId,file,level,cancellation.Token,active=>acknowledgements.SetPlaying(noticeKey,active));lastSound=DateTimeOffset.UtcNow;Write($"Ljud {(cancellation.IsCancellationRequested?"stoppat":"spelat")} på {settings.DeviceId}; volym={level}%.");}
-        catch(Exception ex){Write("Ljudfel (ingen reservutgång): "+ex.Message);CheckDevice();}
+        try{var choice=CheckDevice();var speaker=choice?.Use ?? throw new InvalidOperationException(settings.DeviceName.Length+settings.FallbackDeviceName.Length>0?"Varken standard- eller reservhögtalaren är ansluten.":"Välj högtalare först.");await AudioService.Play(speaker.Id,file,level,cancellation.Token,active=>acknowledgements.SetPlaying(noticeKey,active));lastSound=DateTimeOffset.UtcNow;Write($"Ljud {(cancellation.IsCancellationRequested?"stoppat":"spelat")} på {speaker.Name}{(choice!.UsingFallback?" (reserv)":"")}; volym={level}%.");}
+        catch(Exception ex){Write("Ljudfel (ingen reservutgång): "+ex.Message);}
         finally{acknowledgements.SetPlaying(noticeKey,false);soundCancellation=null;soundingNotice=null;playing=false;}
     }
     async Task StartListener(bool request)
@@ -515,6 +540,11 @@ internal sealed partial class MainForm : Form
     {
         pendingMenu.Text=$"Aviseringar att kvittera ({settings.Pending.Count})";
         acknowledgements.Render(settings.Pending,show);
+    }
+    void OpenSender(PendingNotice notice)
+    {
+        try{Write($"Öppna {notice.Name}: {AppLauncher.Focus(notice.AppId,notice.Site)}.");}
+        catch(Exception ex){Write($"Kunde inte öppna {notice.Name}: {ex.Message}");MessageBox.Show(acknowledgements,$"Kunde inte öppna {notice.Name}: {ex.Message}","Windows Sound Notifier");}
     }
     void Acknowledge(string key)
     {

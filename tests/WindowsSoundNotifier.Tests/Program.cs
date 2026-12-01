@@ -116,17 +116,33 @@ Check(CameraCheck.Diagnose([slackUser],["Slack"],[ProbeResult.Free],[],0).Text.S
 Check(CameraCheck.Diagnose([],[],[ProbeResult.Free,ProbeResult.Skipped],[],2) is {Problem:false,ShowSuspects:false} free && free.Text.StartsWith("Kamerorna är lediga och ger bild, och ingen app eller flik använder dem"),"Openable cameras without users point to the browser camera process");
 Check(CameraCheck.Diagnose([],[],[ProbeResult.Busy,ProbeResult.Free],[],2) is {Problem:true,ShowSuspects:true} && !CameraCheck.Diagnose([],[],[ProbeResult.Busy],[],0).ShowSuspects && !CameraCheck.Diagnose([],[],[ProbeResult.Busy],["Chrome"],2).ShowSuspects,"Busy camera without app or tab lists possible apps");
 Check(CameraCheck.Diagnose([],[],[],[],0).Text.StartsWith("Ingen kamera hittades") && CameraCheck.Diagnose([],[],[ProbeResult.Denied],[],0).Text.Contains("Tillåt") && CameraCheck.Diagnose([],[],[ProbeResult.Skipped],[],0).Text.Contains("virtuella") && CameraCheck.Diagnose([],[],[ProbeResult.Denied],["Chrome"],0).Text.StartsWith("En flik i Chrome använder kameran"),"Missing cameras, denied access and virtual-only cameras explained");
+var hpBefore=new AudioEndpoint("{0.0.0.00000000}.{654128e9}","HP M24 (4- HD Audio Driver for Display Audio)");
+var dellOnOldPort=new AudioEndpoint(hpBefore.Id,"DELL U3223QE (4- HD Audio Driver for Display Audio)");
+var hpAfter=new AudioEndpoint("{0.0.0.00000000}.{538e92c9}","HP M24 (5- HD Audio Driver for Display Audio)");
+var hpUsb=new AudioEndpoint("{0.0.0.00000000}.{92097884}","Högtalare (HP M24 USB Audio)");
+Check(Speakers.Key(hpBefore.Name)=="HP M24 (HD Audio Driver for Display Audio)" && Speakers.Same(hpBefore.Name,hpAfter.Name) && !Speakers.Same(hpBefore.Name,hpUsb.Name) && Speakers.Key("3- Högtalare")=="Högtalare","Speaker name ignores the instance number Windows adds");
+Check(Speakers.Resolve(hpBefore.Id,hpBefore.Name,[dellOnOldPort,hpUsb,hpAfter])==hpAfter,"After redocking the standard speaker is found by name under its new ID, not the monitor now on its old port");
+Check(Speakers.Resolve(hpBefore.Id,hpBefore.Name,[dellOnOldPort,hpUsb]) is null && Speakers.Resolve(hpBefore.Id,hpBefore.Name,[]) is null,"Disconnected standard speaker plays nowhere rather than on another speaker");
+Check(Speakers.Resolve(hpAfter.Id,hpBefore.Name,[hpBefore with{Id="other"},hpAfter])==hpAfter,"Two matching speakers: the saved ID decides");
+Check(Speakers.Resolve(hpBefore.Id,"",[dellOnOldPort])==dellOnOldPort && Speakers.Resolve("","",[hpAfter]) is null,"Older settings without a speaker name keep the ID match");
+var laptop=new AudioEndpoint("{0.0.0.00000000}.{laptop}","Högtalare (Realtek(R) Audio)");
+var speakers=new Settings{DeviceId=hpBefore.Id,DeviceName=hpBefore.Name,FallbackDeviceId=laptop.Id,FallbackDeviceName=laptop.Name};
+Check(Speakers.Choose(speakers,[laptop,dellOnOldPort,hpAfter]) is {Use:var docked,UsingFallback:false} && docked==hpAfter && speakers.DeviceId==hpAfter.Id,"Docked: standard speaker used and its new ID saved, even though the reserve is connected");
+Check(Speakers.Choose(speakers,[laptop]) is {Use:var undocked,UsingFallback:true} && undocked==laptop && Speakers.Same(speakers.DeviceName,hpBefore.Name) && speakers.DeviceId==hpAfter.Id,"Undocked: reserve speaker used and the standard speaker is kept");
+Check(Speakers.Choose(speakers,[laptop with{Id="new-laptop-id"}]).Use?.Id=="new-laptop-id" && speakers.FallbackDeviceId=="new-laptop-id","Reserve speaker also found again by name");
+Check(Speakers.Choose(speakers,[dellOnOldPort with{Id=laptop.Id}]).Use is null,"Neither speaker connected: silent, not another speaker");
+Check(Speakers.Choose(new Settings{DeviceId=hpBefore.Id,DeviceName=hpBefore.Name},[laptop]) is {Use:null,UsingFallback:false},"Without a reserve speaker a missing standard speaker stays silent");
 try
 {
  var path=Path.Combine(directory,"settings.json");var store=new SettingsStore(path);
- settings.DeviceId="stable-endpoint";settings.Sound="signal.wav";store.Save(settings);
- var loaded=store.Load();Check(loaded.DeviceId==settings.DeviceId && loaded.Rules[0].Enabled,"Settings round trip retains device and rules");
+ settings.DeviceId="stable-endpoint";settings.DeviceName=hpBefore.Name;settings.FallbackDeviceId=laptop.Id;settings.FallbackDeviceName=laptop.Name;settings.Sound="signal.wav";store.Save(settings);
+ var loaded=store.Load();Check(loaded.DeviceId==settings.DeviceId && loaded.DeviceName==hpBefore.Name && loaded.FallbackDeviceId==laptop.Id && loaded.FallbackDeviceName==laptop.Name && loaded.Rules[0].Enabled,"Settings round trip retains standard and reserve speakers and rules");
  settings.Rules[0].RequireAcknowledgement=true;settings.Pending=reminders.Pending;store.Save(settings);
  loaded=store.Load();Check(loaded.Rules[0].RequireAcknowledgement && loaded.Pending.Single().Key==fresh.Key && Reminders.TakeDue(loaded,time.AddHours(1)).Count==0,"Pending cards and expired sound deadline survive restart");
  loaded.Pending.Add(new(){Key="x",AppId="y",Title=null!,Body=null!,Attribution=null!,Site=null!,Image=null!});loaded.Validate();Check(loaded.Pending[^1].Title=="" && loaded.Pending[^1].Body=="" && loaded.Pending[^1].Attribution=="" && loaded.Pending[^1].Site=="" && loaded.Pending[^1].Image=="","Older cards without text or details load safely");
  slackApp.Status="Startades 10:00";settings.WatchedApps=[slackApp];settings.WatchIntervalMinutes=30;store.Save(settings);
  loaded=store.Load();Check(loaded.WatchedApps.Single() is {Name:"Slack",ProcessName:"Slack",Launch:"91750D7E.Slack_8she8kybcnzg4!Slack",Enabled:true,Status:""} && loaded.WatchIntervalMinutes==30 && !File.ReadAllText(path).Contains("Startades"),"Watched programs saved; session status is not");
- File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0 && loaded.WatchedApps.Count==0 && loaded.WatchIntervalMinutes==50,"Existing settings migrate with no pending cards or watched programs");
+ File.WriteAllText(path,"{\"Version\":1,\"Rules\":[]}");loaded=store.Load();Check(loaded.Pending.Count==0 && loaded.WatchedApps.Count==0 && loaded.WatchIntervalMinutes==50 && loaded.DeviceName=="" && loaded.FallbackDeviceName=="","Existing settings migrate with no pending cards or watched programs");
  File.WriteAllText(path,"broken json");var recovered=store.Load();Check(store.Warning!=null && !recovered.UnknownEnabled && Directory.GetFiles(directory,"*.recovered-*").Length==1,"Corrupt settings preserved and safe defaults loaded");
  settings.Volume=500;settings.Rules[0].Volume=-10;settings.Validate();Check(settings.Volume==100 && settings.Rules[0].Volume==0,"Volume clamped safely");
  settings.Rules.Add(settings.Rules[0]);try{settings.Validate();throw new Exception("FAIL: duplicate rules accepted");}catch(InvalidDataException){passed++;Console.WriteLine("PASS: Duplicate app IDs rejected");}

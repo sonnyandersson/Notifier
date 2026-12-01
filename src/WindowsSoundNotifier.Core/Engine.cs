@@ -14,6 +14,10 @@ public sealed class Settings
     public int Version { get; set; } = 1;
     public bool Enabled { get; set; } = true;
     public string DeviceId { get; set; } = "";
+    public string DeviceName { get; set; } = "";
+    // Used when the standard speaker is missing, e.g. the laptop's own speakers when undocked. Empty: silent instead.
+    public string FallbackDeviceId { get; set; } = "";
+    public string FallbackDeviceName { get; set; } = "";
     public string Sound { get; set; } = "";
     public int Volume { get; set; } = 40;
     public bool UnknownEnabled { get; set; }
@@ -27,7 +31,7 @@ public sealed class Settings
     {
         if (Version != 1 || Rules == null || Rules.Any(r => r == null || string.IsNullOrWhiteSpace(r.AppId))) throw new InvalidDataException("Ogiltig inställningsversion eller regler.");
         if (Rules.Select(r => r.AppId).Distinct().Count() != Rules.Count) throw new InvalidDataException("Dubbla app-ID:n.");
-        DeviceId ??= ""; Sound = SoundPaths.Normalize(Sound); Volume = Math.Clamp(Volume, 0, 100);
+        DeviceId ??= ""; DeviceName ??= ""; FallbackDeviceId ??= ""; FallbackDeviceName ??= ""; Sound = SoundPaths.Normalize(Sound); Volume = Math.Clamp(Volume, 0, 100);
         if (AcknowledgementCorner is not ("BottomLeft" or "BottomRight" or "TopLeft" or "TopRight")) AcknowledgementCorner="BottomLeft";
         AcknowledgementScreen ??= "";
         Pending ??= [];

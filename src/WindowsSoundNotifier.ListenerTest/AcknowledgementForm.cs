@@ -5,6 +5,7 @@ internal sealed class AcknowledgementForm : Form
 {
     readonly FlowLayoutPanel cards = new() { Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new(10) };
     readonly Action<string> acknowledge;
+    readonly Action<PendingNotice> open;
     string corner="BottomLeft", screenName="";
     bool shutdown;
     string? playingKey;
@@ -13,9 +14,9 @@ internal sealed class AcknowledgementForm : Form
     const int CardWidth=420,TextWidth=CardWidth-30,BodyPreview=700,ImageSize=48;
     // Decoded once and shared by the cards' PictureBoxes; disposing a PictureBox does not dispose its image.
     readonly Dictionary<string,Image> images=new(StringComparer.OrdinalIgnoreCase);
-    public AcknowledgementForm(Action<string> acknowledge)
+    public AcknowledgementForm(Action<string> acknowledge,Action<PendingNotice> open)
     {
-        this.acknowledge=acknowledge;
+        this.acknowledge=acknowledge;this.open=open;
         Text="Att kvittera"; Font=new Font("Segoe UI",10);BackColor=Appearance.Canvas;cards.BackColor=Appearance.Canvas;cards.Padding=new(10);
         ClientSize=new(CardWidth+40,220); MinimumSize=new(360,100);
         FormBorderStyle=FormBorderStyle.FixedToolWindow;MinimizeBox=false;MaximizeBox=false;
@@ -125,7 +126,12 @@ internal sealed class AcknowledgementForm : Form
             views[p.Key]=(p,card,title,badge,elapsed,state);
             var button=new Button {Text="✓  Kvittera",AutoSize=true,Tag=p.Key};Appearance.Primary(button);
             button.Click+=(_,_)=>acknowledge((string)button.Tag!);
-            card.Controls.Add(button); cards.Controls.Add(card);
+            // Opens the app the notification came from, so the message can be read there. Does not acknowledge.
+            var openApp=new Button{Text="↗  Öppna "+p.Name,AutoSize=true,AutoEllipsis=true,MaximumSize=new(TextWidth-140,0),UseMnemonic=false,Margin=new(8,3,0,3)};Appearance.Style(openApp);
+            var notice=p;openApp.Click+=(_,_)=>open(notice);
+            var actions=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty,Padding=Padding.Empty};
+            actions.Controls.Add(button);actions.Controls.Add(openApp);
+            card.Controls.Add(actions); cards.Controls.Add(card);
         }
         foreach(var stale in images.Keys.Where(k=>!used.Contains(k)).ToList()){images[stale].Dispose();images.Remove(stale);}
         RefreshStatus();
