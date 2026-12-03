@@ -5,7 +5,7 @@
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
  IgnorableNamespaces="uap uap3 rescap desktop">
- <Identity Name="WindowsSoundNotifier.Local" Publisher="CN=WindowsSoundNotifier.Local" Version="0.5.9.0" ProcessorArchitecture="x64" />
+ <Identity Name="WindowsSoundNotifier.Local" Publisher="CN=WindowsSoundNotifier.Local" Version="0.6.0.1" ProcessorArchitecture="x64" />
  <Properties><DisplayName>Windows Sound Notifier</DisplayName><PublisherDisplayName>Local development</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
  <Resources><Resource Language="sv-se" /></Resources>
@@ -15,5 +15,5 @@
    <Extensions><desktop:Extension Category="windows.startupTask" Executable="WindowsSoundNotifier.ListenerTest.exe" EntryPoint="Windows.FullTrustApplication"><desktop:StartupTask TaskId="NotifierStartup" Enabled="false" DisplayName="Windows Sound Notifier" /></desktop:Extension></Extensions>
   </Application>
  </Applications>
- <Capabilities><uap3:Capability Name="userNotificationListener" /><rescap:Capability Name="runFullTrust" /><DeviceCapability Name="webcam" /></Capabilities>
+ <Capabilities><uap3:Capability Name="userNotificationListener" /><rescap:Capability Name="runFullTrust" /><DeviceCapability Name="webcam" /><DeviceCapability Name="microphone" /></Capabilities>
 </Package>

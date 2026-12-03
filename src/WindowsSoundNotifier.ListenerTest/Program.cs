@@ -14,8 +14,17 @@ internal static class Program
         if (!first) { MessageBox.Show("Windows Sound Notifier körs redan i systemfältet."); return; }
         var background = Environment.GetCommandLineArgs().Contains("--background");
         try { background |= Windows.ApplicationModel.AppInstance.GetActivatedEventArgs()?.Kind == Windows.ApplicationModel.Activation.ActivationKind.StartupTask; } catch { }
+        // A crash while recording: close the file properly if possible and sound the alarm. The file is named at the next start.
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => RecordingCrashed();
         try { Application.Run(new MainForm(background)); }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Windows Sound Notifier – startfel"); }
+        catch (Exception ex) { RecordingCrashed(); MessageBox.Show(ex.Message, "Windows Sound Notifier – startfel"); }
+    }
+
+    static void RecordingCrashed()
+    {
+        if (Recorder.Current is not { } recorder) return;
+        try { recorder.Abort(); } catch { }
+        RecordingCues.PlayBlocking(Cue.Alarm);
     }
 }
 

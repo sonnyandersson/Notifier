@@ -27,6 +27,16 @@ public sealed class Settings
     public List<PendingNotice> Pending { get; set; } = [];
     public List<WatchedApp> WatchedApps { get; set; } = [];
     public int WatchIntervalMinutes { get; set; } = AppWatch.DefaultIntervalMinutes;
+    // Meeting recording. Empty folder: Videos\Skärminspelningar. Microphone: see RecordingMicrophone.
+    public string RecordingFolder { get; set; } = "";
+    public string RecordingMicrophoneId { get; set; } = "";
+    public string RecordingMicrophoneName { get; set; } = "";
+    // Where the recording indicator was dragged to; null: top centre of the primary screen.
+    public int? RecordingIndicatorX { get; set; }
+    public int? RecordingIndicatorY { get; set; }
+    // The file being recorded, saved when a recording starts and cleared when it is finished. Still set at startup:
+    // Notifier was closed or crashed while recording, and the file is repaired and named then.
+    public string ActiveRecording { get; set; } = "";
     public void Validate()
     {
         if (Version != 1 || Rules == null || Rules.Any(r => r == null || string.IsNullOrWhiteSpace(r.AppId))) throw new InvalidDataException("Ogiltig inställningsversion eller regler.");
@@ -34,6 +44,7 @@ public sealed class Settings
         DeviceId ??= ""; DeviceName ??= ""; FallbackDeviceId ??= ""; FallbackDeviceName ??= ""; Sound = SoundPaths.Normalize(Sound); Volume = Math.Clamp(Volume, 0, 100);
         if (AcknowledgementCorner is not ("BottomLeft" or "BottomRight" or "TopLeft" or "TopRight")) AcknowledgementCorner="BottomLeft";
         AcknowledgementScreen ??= "";
+        RecordingFolder ??= ""; RecordingMicrophoneId ??= ""; RecordingMicrophoneName ??= ""; ActiveRecording ??= "";
         Pending ??= [];
         foreach (var p in Pending) if (p != null) { p.Title ??= ""; p.Body ??= ""; p.Attribution ??= ""; p.Site ??= ""; p.Image ??= ""; }
         if (Pending.Any(p => p == null || string.IsNullOrWhiteSpace(p.Key) || string.IsNullOrWhiteSpace(p.AppId)) || Pending.Select(p => p.Key).Distinct().Count() != Pending.Count) throw new InvalidDataException("Ogiltiga kvittensposter.");

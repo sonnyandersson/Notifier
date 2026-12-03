@@ -149,4 +149,56 @@ try
  var blocked=Path.Combine(directory,"blocked");File.WriteAllText(blocked,"file");try{new SettingsStore(Path.Combine(blocked,"settings.json")).Save(new());throw new Exception("FAIL: I/O error swallowed");}catch(IOException){passed++;Console.WriteLine("PASS: Save errors surfaced");}
 }
 finally{Directory.Delete(directory,true);}
+// Meeting recording
+var rec=Path.Combine(Path.GetTempPath(),"WindowsSoundNotifier.Recording-"+Guid.NewGuid());Directory.CreateDirectory(rec);
+try
+{
+ var wav=Path.Combine(rec,"a.wav");
+ using(var w=new WavWriter(wav))
+ {
+  w.Write(Enumerable.Repeat(0.5f,16000).ToArray());w.Checkpoint();
+  using var peek=new FileStream(wav,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);var head=new byte[46];peek.ReadExactly(head);
+  Check(BitConverter.ToUInt32(head,40)==32000 && BitConverter.ToUInt32(head,4)==32036 && peek.Length==32044 && BitConverter.ToInt16(head,44)==16384 && w.Duration==TimeSpan.FromSeconds(1),"Recording is a valid WAV on disk while it is still being written");
+  w.Write([2f,-2f]);
+ }
+ var bytes=File.ReadAllBytes(wav);
+ Check(bytes.Length==32048 && BitConverter.ToInt16(bytes,32044)==short.MaxValue && BitConverter.ToInt16(bytes,32046)==-short.MaxValue && BitConverter.ToUInt32(bytes,40)==32004,"Samples beyond full scale are clipped and the header covers everything on close");
+ var crashed=Path.Combine(rec,"Ljudinspelning pågår 2026-12-03 140000.wav");
+ File.WriteAllBytes(crashed,[..WavWriter.Header(32000),..new byte[32000*90+1]]); // 89 s after the last checkpoint, and half a sample
+ Check(WavWriter.Repair(crashed)==TimeSpan.FromSeconds(90) && new FileInfo(crashed).Length==44+32000*90 && BitConverter.ToUInt32(File.ReadAllBytes(crashed),40)==32000*90,"A file cut off by a crash is repaired to cover every whole sample on disk");
+ var foreign=Path.Combine(rec,"x.wav");File.WriteAllBytes(foreign,new byte[100]);
+ try{WavWriter.Repair(foreign);throw new Exception("FAIL: foreign file repaired");}catch(InvalidDataException){passed++;Console.WriteLine("PASS: Repair leaves files in another format alone");}
+ var start=new DateTime(2026,12,3,14,0,0);
+ Check(RecordingNames.InProgress(start)=="Ljudinspelning pågår 2026-12-03 140000.wav" && RecordingNames.Finished(start.AddMinutes(62).AddSeconds(5))=="Ljudinspelning 2026-12-03 150205.wav","Named by start while recording, by end time when finished (mp42txt's ID)");
+ Check(RecordingNames.StartOf(crashed)==start && RecordingNames.IsInProgress(crashed) && !RecordingNames.IsInProgress("Ljudinspelning 2026-12-03 150205.wav") && RecordingNames.StartOf("Ljudinspelning 2026-12-03 150205.wav")==null,"Recordings in progress recognised by name");
+ File.WriteAllBytes(Path.Combine(rec,"Ljudinspelning 2026-12-03 150205.wav"),[]);
+ Check(Path.GetFileName(RecordingNames.Available(rec,"Ljudinspelning 2026-12-03 150205.wav"))=="Ljudinspelning 2026-12-03 150205 (2).wav","A taken name gets a number instead of being overwritten");
+ Check(RecordingNames.Clock(TimeSpan.FromSeconds(3725))=="1:02:05","Length shown as h:mm:ss");
+ var q=new SampleQueue(4);q.Write([1,2,3]);q.Write([4,5]);var into=new float[5];
+ Check(q.AddTo(into)==4 && into.SequenceEqual([2f,3,4,5,0]),"A full queue keeps the newest samples, in order across the wrap");
+ q.Write([1,1]);var sum=new float[]{1,1,1};Check(q.AddTo(sum)==2 && sum.SequenceEqual([2f,2,1]) && q.Count==0,"Sources are mixed by adding onto each other");
+ var src=new MixSource(3,6);
+ src.Queue.Write([1,1]);var block=new float[2];src.MixInto(block);
+ Check(block.All(v=>v==0) && src.Buffering,"A source is silent until its buffer is filled");
+ src.Queue.Write([1,1]);block=new float[2];src.MixInto(block);
+ Check(block.All(v=>v==1) && !src.Buffering && src.Queue.Count==2,"A filled source plays and keeps the rest buffered");
+ block=new float[3];src.MixInto(block);
+ Check(block.SequenceEqual([1f,1,0]) && src.Buffering,"A source that runs dry gives silence and refills before playing again");
+ src.Queue.Write(Enumerable.Repeat(1f,10).ToArray());block=new float[1];src.MixInto(block);
+ Check(src.Queue.Count==3,"A backlog over the limit is cut back to the normal buffer");
+ var clock=new RecordingClock(TimeSpan.FromSeconds(10));
+ Check(clock.Due(TimeSpan.FromSeconds(1),out _)==16000 && clock.Due(TimeSpan.FromSeconds(1.5),out _)==8000 && clock.Due(TimeSpan.FromSeconds(1.5),out _)==0,"The clock hands out exactly the samples due");
+ Check(clock.Due(TimeSpan.FromMinutes(5),out var gap)==0 && gap>TimeSpan.FromMinutes(4) && clock.Due(TimeSpan.FromSeconds(301),out _)==16000 && clock.Skipped==gap,"Sleep is skipped, not written as minutes of silence");
+ var headset=new AudioEndpoint("{1}.{headset}","Headset Microphone (Plantronics Blackwire 3220 Series)");var array=new AudioEndpoint("{1}.{array}","Microphone Array (Intel® Smart Sound Technology for Digital Microphones)");
+ Check(RecordingMicrophone.Choose("","",[headset,array],array) is {Use:var d,ChosenMissing:false} && d==array,"Default: Windows' default microphone");
+ Check(RecordingMicrophone.Choose("old-id",headset.Name,[array,headset],array) is {Use:var h,ChosenMissing:false} && h==headset,"A chosen microphone is found again by name under a new ID");
+ Check(RecordingMicrophone.Choose(headset.Id,headset.Name,[array],array) is {Use:var a,ChosenMissing:true} && a==array,"Chosen microphone unplugged: Windows' default one records instead, and it is flagged");
+ Check(RecordingMicrophone.Choose(RecordingMicrophone.None,"",[headset],headset).Use==null,"No microphone when switched off");
+ var rs=new SettingsStore(Path.Combine(rec,"settings.json"));
+ rs.Save(new Settings{RecordingFolder=@"D:\Möten",RecordingMicrophoneId=headset.Id,RecordingMicrophoneName=headset.Name,RecordingIndicatorX=10,RecordingIndicatorY=20,ActiveRecording=crashed});
+ var back=rs.Load();Check(back.RecordingFolder==@"D:\Möten" && back.RecordingMicrophoneName==headset.Name && back.RecordingIndicatorX==10 && back.RecordingIndicatorY==20 && back.ActiveRecording==crashed,"Recording settings saved, including the file in progress");
+ File.WriteAllText(Path.Combine(rec,"settings.json"),"{\"Version\":1,\"Rules\":[],\"RecordingFolder\":null}");back=rs.Load();
+ Check(back.RecordingFolder=="" && back.RecordingMicrophoneId=="" && back.ActiveRecording=="" && back.RecordingIndicatorX==null && RecordingNames.Folder(back).EndsWith(@"\Skärminspelningar"),"Older settings get the default folder and Windows' default microphone");
+}
+finally{Directory.Delete(rec,true);}
 Console.WriteLine($"{passed} tests passed.");

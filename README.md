@@ -8,6 +8,53 @@ Kollegan packar upp och dubbelklickar på **Installera.cmd**. Första gången pe
 
 Verifierat: zip för 0.5.8.4 packades upp och `installera.ps1` kördes med Windows PowerShell 5.1 på utvecklingsdatorn (certifikatet redan betrott; appen installerad och redan igång, ingen extra instans startades). Ännu inte verifierat: steg 1 med administratörsfrågan på en dator som inte litar på certifikatet.
 
+## Version 0.6.0 – spela in möten
+
+Ny flik **Inspelning** och menyvalet **Starta inspelning** i systemfältet. Notifier spelar in datorns ljud (det du hör, alltså de andra i mötet) och din mikrofon till en WAV-fil för transkribering. En skärminspelare med en dummyruta behövs inte längre. Filen är 16 kHz mono 16 bit, samma format som transkriberingen arbetar med, och tar cirka 115 MB per timme.
+
+Medan inspelningen pågår ligger en mörk list överst på skärmen, även när Notifier är minimerad. Den ligger alltid överst men tar aldrig fokus från mötet. Listen visar en blinkande röd punkt, tiden och en nivåmätare var för **Datorn** och **Mikrofon** (ljud, tyst, saknas), med knapparna **■ Stoppa** och **Öppna**. Listen kan dras till en annan plats, och platsen sparas. Systemfältets ikon får en röd punkt, och dess text visar tiden.
+
+Ljudsignaler spelas i Windows standardutgång och i aviseringshögtalaren. Det är egna toner, så de förväxlas inte med aviseringar:
+
+- **Start**: stigande ton när inspelningen startat.
+- **Slut**: fallande ton när filen är sparad.
+- **Varning**: två låga pip när en ljudkälla har saknats i 10 sekunder. Inspelningen fortsätter.
+- **Larm**: inspelningen har stoppat av sig själv, filen kan inte skrivas, skrivningen har hängt sig eller Notifier har kraschat. Larmet upprepas var 20:e sekund (högst 30 gånger) tills du klickar **OK** i listen.
+
+Alla fyra kan provas med knapparna på fliken.
+
+Så hålls inspelningen stabil:
+
+- **Datorns ljud** tas från Windows standardutgång (både media och kommunikation), så inspelningen följer med när du byter headset eller dockar. Andra utgångar spelas inte in, eftersom virtuella ljudkort (t.ex. MSI Sound Tune, VB-Audio Cable) annars ger dubbelt ljud.
+- **Mikrofonen** är Windows standardmikrofon eller en vald mikrofon, som hittas igen med namn om den får nytt ID. Den kan bytas under inspelningen, och **Ingen** spelar bara in datorns ljud.
+- **Försvunna källor** öppnas igen inom några sekunder. Under tiden fylls tystnad, så att tidslinjen stämmer.
+- **Två trådar**: en skriver till filen var 50:e millisekund och rör aldrig ljudenheterna, en annan öppnar och bevakar enheterna. En enhet som hänger sig, eller Windows fråga om mikrofonen, stoppar därför inte inspelningen av datorns ljud.
+- **Kraschsäker fil**: filhuvudet uppdateras och skrivs till disk varannan sekund, så filen går att spela upp även om datorn stängs av eller Notifier kraschar. Vid nästa start lagas sådana filer och döps om, och larmet spelas två gånger.
+- **Viloläge**: datorn går inte i viloläge under inspelningen (skärmen får släckas). Somnar den ändå hoppas tiden över, i stället för att fyllas med tystnad.
+
+**Avsluta** med en pågående inspelning frågar först, med Nej förvalt. Ändrat beteende: när Windows stängs av eller du loggar ut sparas inspelningen och Notifier avslutas. Tidigare avbröt Notifier stängningen och lade sig i systemfältet.
+
+Filen heter `Ljudinspelning pågår 2026-12-03 101500.wav` (starttid) medan den pågår och `Ljudinspelning 2026-12-03 113000.wav` (sluttid) när den är klar. Är namnet upptaget läggs " (2)" till. Standardmappen är `Videor\Skärminspelningar`, och en annan mapp kan väljas på fliken. mp42txt (`tools/recordings.py`) hittar nu även `.wav`, `.m4a` och `.mp3` och hoppar över filer som pågår. ID:t är sluttiden, som för skärminspelningarna.
+
+Paketet deklarerar nu mikrofonåtkomst (`microphone`). Vid första inspelningen frågar Windows "Vill du ge Windows Sound Notifier tillgång till din mikrofon?", och du ska svara Ja. Medan frågan är öppen spelas datorns ljud redan in. Vid Nej visar fliken att mikrofonen är avstängd, och knappen **Mikrofonbehörighet i Windows** öppnar rätt inställning.
+
+115 automatiska tester passerade (22 nya). De täcker filformatet medan filen skrivs, lagning efter krasch, namn, buffring och tidsluckor. Bygge, signering och installation av 0.6.0.1 lyckades. Verifierat på hårdvaran med ett testprogram som kör inspelningsmotorn (Plantronics Blackwire 3220):
+
+- en testton på −80 dBFS spelades in med rätt nivå och längd,
+- mikrofonen fångade tal,
+- filhuvudet stämde med filens storlek, och filen döptes om till sluttiden,
+- en avbruten inspelning lagades vid nästa start.
+
+mp42txt:s `scan` och `finalize --dry-run` hittade WAV-filen, räknade ut starttiden och hoppade över filen som pågick.
+
+Ännu inte verifierat:
+
+- Windows mikrofonfråga i installerade appen.
+- En hel inspelning från fliken med listen, systemfältets punkt och ljudsignalerna.
+- Byte av headset och dockning mitt i en inspelning.
+- Inspelningar på flera timmar och viloläge.
+- Larmet vid hängd skrivning.
+
 ## Version 0.5.9.0 – öppna appen från kvittenskortet
 
 Varje kvittenskort har nu knappen **↗ Öppna <app>** bredvid **Kvittera**. Den tar fram appen som aviseringen kom från: appens senast använda synliga fönster får fokus (och återställs om det är minimerat). Saknas ett synligt fönster, till exempel när Slack bara ligger i systemfältet, aktiveras appen via Windows. Fönstret hittas via appens ID för paketerade appar (Slack, Claude, ChatGPT, Telefonlänk) och via processen för Chrome och Edge. En webbläsaravisering utan öppet webbläsarfönster öppnar webbplatsen. Kortet kvitteras inte av att appen öppnas. Windows tillåter inte att man öppnar själva aviseringen (rätt kanal eller flik), bara appen. Resultatet skrivs i loggen under Diagnostik.

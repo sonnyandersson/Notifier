@@ -9,7 +9,7 @@ internal sealed class AcknowledgementForm : Form
     string corner="BottomLeft", screenName="";
     bool shutdown;
     string? playingKey;
-    readonly Dictionary<string,(PendingNotice Notice,Control Card,Label Title,Label Badge,Label Elapsed,Label State)> views=[];
+    readonly Dictionary<string,(PendingNotice Notice,Control Card,TextBox Title,Label Badge,Label Elapsed,Label State)> views=[];
     readonly ToolTip tips=new(){AutoPopDelay=30000};
     const int CardWidth=420,TextWidth=CardWidth-30,BodyPreview=700,ImageSize=48;
     // Decoded once and shared by the cards' PictureBoxes; disposing a PictureBox does not dispose its image.
@@ -41,6 +41,7 @@ internal sealed class AcknowledgementForm : Form
         {
             var active=key==playingKey;
             view.Card.BackColor=active?Color.FromArgb(254,226,226):Color.White;
+            foreach(var field in Descendants(view.Card).OfType<TextBox>().Where(field=>field.ReadOnly))field.BackColor=view.Card.BackColor;
             view.Title.ForeColor=active?Color.FromArgb(153,27,27):Appearance.Ink;
             view.Badge.ForeColor=active?Color.FromArgb(185,28,28):Appearance.Muted;
             view.Badge.Text=active?"●  LJUD SPELAS NU":"EJ KVITTERAD";
@@ -88,7 +89,7 @@ internal sealed class AcknowledgementForm : Form
             var header=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new(0,0,0,6),Padding=Padding.Empty};
             if(LoadImage(NoticeDetails.AppLogoPath(p.AppId),used) is { } logo)
                 header.Controls.Add(new PictureBox{Image=logo,SizeMode=PictureBoxSizeMode.Zoom,Size=new(18,18),Margin=new(0,1,6,0)});
-            var source=new Label{Text=$"{p.Name}  ·  kl. {when}",AutoSize=true,AutoEllipsis=true,Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,MaximumSize=new(TextWidth-24,0),Margin=new(0,1,0,0),UseMnemonic=false};
+            var source=SelectableText($"{p.Name}  ·  kl. {when}",new Font("Segoe UI",9),Appearance.Muted,TextWidth-24,new(0,1,0,0));
             header.Controls.Add(source);
             card.Controls.Add(badge);card.Controls.Add(header);
             // Sender/site image to the left of the text, as Windows shows it.
@@ -103,20 +104,20 @@ internal sealed class AcknowledgementForm : Form
             }
             else card.Controls.Add(text);
             var hasTitle=p.Title.Length>0;
-            var title=new Label { Text=hasTitle?p.Title:p.Name,AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),ForeColor=Appearance.Ink,MaximumSize=new(textWidth,0),Margin=new(0,0,0,4),UseMnemonic=false };
+            var title=SelectableText(hasTitle?p.Title:p.Name,new Font("Segoe UI",12,FontStyle.Bold),Appearance.Ink,textWidth,new(0,0,0,4));
             text.Controls.Add(title);
             var bodyText=p.Body.Length>0?p.Body:hasTitle?"":"Ingen meddelandetext tillgänglig.";
             var attribution=Attribution(p);
             if(bodyText.Length>0)
             {
                 var preview=bodyText.Length>BodyPreview?bodyText[..BodyPreview].TrimEnd()+"…":bodyText;
-                var body=new Label{Text=preview,AutoSize=true,MaximumSize=new(textWidth,0),Font=new Font("Segoe UI",10,p.Body.Length>0?FontStyle.Regular:FontStyle.Italic),ForeColor=p.Body.Length>0?Appearance.Ink:Appearance.Muted,Margin=new(0,2,0,attribution.Length>0?4:10),UseMnemonic=false};
+                var body=SelectableText(preview,new Font("Segoe UI",10,p.Body.Length>0?FontStyle.Regular:FontStyle.Italic),p.Body.Length>0?Appearance.Ink:Appearance.Muted,textWidth,new(0,2,0,attribution.Length>0?4:10));
                 if(preview.Length<bodyText.Length)tips.SetToolTip(body,bodyText);
                 text.Controls.Add(body);
             }
             if(attribution.Length>0)
             {
-                var site=new Label{Text=attribution,AutoSize=true,AutoEllipsis=true,MaximumSize=new(textWidth,0),Font=new Font("Segoe UI",9),ForeColor=Appearance.Muted,Margin=new(0,0,0,10),UseMnemonic=false};
+                var site=SelectableText(attribution,new Font("Segoe UI",9),Appearance.Muted,textWidth,new(0,0,0,10));
                 if(p.Site.Length>0)tips.SetToolTip(site,p.Site);
                 text.Controls.Add(site);
             }
@@ -126,11 +127,13 @@ internal sealed class AcknowledgementForm : Form
             views[p.Key]=(p,card,title,badge,elapsed,state);
             var button=new Button {Text="✓  Kvittera",AutoSize=true,Tag=p.Key};Appearance.Primary(button);
             button.Click+=(_,_)=>acknowledge((string)button.Tag!);
+            var copy=new Button{Text="⧉  Kopiera text",AutoSize=true,Margin=new(8,3,0,3)};Appearance.Style(copy);
+            copy.Click+=(_,_)=>CopyToClipboard(CardText(p,when,attribution));
             // Opens the app the notification came from, so the message can be read there. Does not acknowledge.
-            var openApp=new Button{Text="↗  Öppna "+p.Name,AutoSize=true,AutoEllipsis=true,MaximumSize=new(TextWidth-140,0),UseMnemonic=false,Margin=new(8,3,0,3)};Appearance.Style(openApp);
+            var openApp=new Button{Text="↗  Öppna "+p.Name,AutoSize=true,AutoEllipsis=true,MaximumSize=new(140,0),UseMnemonic=false,Margin=new(8,3,0,3)};Appearance.Style(openApp);
             var notice=p;openApp.Click+=(_,_)=>open(notice);
             var actions=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty,Padding=Padding.Empty};
-            actions.Controls.Add(button);actions.Controls.Add(openApp);
+            actions.Controls.Add(button);actions.Controls.Add(copy);actions.Controls.Add(openApp);
             card.Controls.Add(actions); cards.Controls.Add(card);
         }
         foreach(var stale in images.Keys.Where(k=>!used.Contains(k)).ToList()){images[stale].Dispose();images.Remove(stale);}
@@ -146,6 +149,39 @@ internal sealed class AcknowledgementForm : Form
         {
             ApplyPlacement();
             Show();
+        }
+    }
+    static TextBox SelectableText(string text,Font font,Color color,int width,Padding margin)
+    {
+        var height=TextRenderer.MeasureText(text.Length>0?text:" ",font,new Size(width,int.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.TextBoxControl).Height+4;
+        return new TextBox
+        {
+            Text=text,ReadOnly=true,BorderStyle=BorderStyle.None,Multiline=true,WordWrap=true,
+            Width=width,Height=height,Font=font,ForeColor=color,BackColor=Color.White,
+            Margin=margin,TabStop=false,Cursor=Cursors.IBeam,ShortcutsEnabled=true
+        };
+    }
+    static IEnumerable<Control> Descendants(Control root)
+    {
+        foreach(Control child in root.Controls)
+        {
+            yield return child;
+            foreach(var descendant in Descendants(child))yield return descendant;
+        }
+    }
+    static string CardText(PendingNotice notice,string when,string attribution)
+    {
+        var lines=new List<string>{$"{notice.Name} · kl. {when}",notice.Title.Length>0?notice.Title:notice.Name};
+        if(notice.Body.Length>0)lines.Add(notice.Body);
+        if(attribution.Length>0)lines.Add(attribution);
+        return string.Join(Environment.NewLine,lines);
+    }
+    static void CopyToClipboard(string text)
+    {
+        try{Clipboard.SetText(text);}
+        catch(System.Runtime.InteropServices.ExternalException)
+        {
+            MessageBox.Show("Texten kunde inte kopieras eftersom Urklipp används av ett annat program. Försök igen.","Kunde inte kopiera",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         }
     }
     Image? LoadImage(string path,HashSet<string> used)
